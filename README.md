@@ -1,8 +1,10 @@
 # Lurewall Client
 
 **Status: not released. Tested only on GitHub-hosted virtual machines (Linux,
-macOS and Windows), never on a real desktop.** Results are in
-`docs/test-report.md`. What is still untested is listed below.
+macOS and Windows), never on a real desktop.** Every live test that applies to a
+system passed there on 25 December 2026, and the ones that used to fail now and
+then passed ten times in a row. Results are in `docs/test-report.md`. What is still
+untested is listed below.
 
 A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
 and Windows. Lurewall watches a website. This watches the computer you work on.
@@ -126,6 +128,8 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
   Windows sends. Nobody has actually signed out.
 - **Notifications on a real desktop.** The live tests run with them switched off.
   Only the limit on how many are shown has a unit test.
+- **Lurewall's own `verify` command** on a log from this version. It passed on an
+  earlier one, before the log named each paused process.
 
 **Unexplained:** in one macOS test run, two innocent programs seemed to stand
 still for a moment. The client had recorded an alert for one of them, not a pause.

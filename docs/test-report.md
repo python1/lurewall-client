@@ -1,12 +1,54 @@
 # Test report, 25 December 2026
 
-Run 6 results: pending.
+Run 6, commit `a972a7a`, on GitHub-hosted virtual machines:
+run 51864885407 (kept private)
+
+| | Linux | macOS 26 | Windows Server 2025 |
+|---|---|---|---|
+| Unit tests | 20 of 20 pass | 21 of 21 pass | 20 of 20 pass |
+| Race detector | pass | pass | not run |
+| Live attack tests | 26 of 26 pass | 26 of 26 pass | 24 pass, 4 skipped |
+| Pausing | locked off | locked off | locked off |
+
+Tests that used to fail now and then, ten times each:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| `TestBlamesOnlyTheCulprit` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestNeverPauseList` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestFixRepeatedReadsAreLimited` | 10 of 10 | 10 of 10 | needs a pipe |
+| `TestRepeatedOrdinaryReads` | 10 of 10 | 10 of 10 | 10 of 10 |
+
+Skipped on Windows: `TestOrdinaryToolsDoNotHang`, `TestFixLeftoverNewFile` and
+`TestFixRepeatedReadsAreLimited` need named pipes, which Windows decoys are not.
+`TestFixShutdownReleasesPaused` needs a stop signal Windows does not have;
+`TestSignOutReleasesPaused` covers that there.
+
+Ten passes in a row make a fault that comes and goes less likely. They do not
+prove it is gone.
+
+## Earlier runs
+
+| Run | Result |
+|---|---|
+| 1 | Linux passed. Windows never reported its decoys as armed. No Mac was available. |
+| 2 | Linux passed. One Windows test could not start its second administrator. The Mac image had no Go. |
+| 3 | macOS could not name any reader: `lsof` does not find a named pipe by its path there. |
+| 4 | The Windows client hung. Linux missed some of 20 readers. macOS: see "Unexplained". |
+| 5 | `TestBlamesOnlyTheCulprit` failed once on each system, because its folder was deleted while its programs still wrote to it. |
+| 6 | Everything passed. |
+
+The Windows hang was most likely a walk up the process tree that never ended when a
+process ID was reused. That fault was real and is fixed, but no trace from run 4
+proves it was the cause.
 
 ## Not tested yet
 
 - A real approval prompt on Windows, asked for by a standard user.
 - A real Windows sign-out or shutdown (only its messages are sent).
 - Notifications on a real desktop.
+- `lurewall verify` on a log from this version. The output below is from before the
+  log named each paused process. The client's own check passes on the new log.
 
 ## Unexplained
 
