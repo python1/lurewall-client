@@ -6,9 +6,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -103,8 +100,8 @@ func watchDecoy(s *DecoySet, d *Decoy, onRead func(*Decoy, []int), onLost func(*
 				continue
 			}
 			go func() {
+				defer os.Remove(aside)
 				pids := readersOf(aside)
-				_ = os.Remove(aside)
 				onRead(d, pids) // returns only after any pause has been applied
 				for b := d.body; len(b) > 0; {
 					n, e := syscall.Write(fd, b)
@@ -117,6 +114,7 @@ func watchDecoy(s *DecoySet, d *Decoy, onRead func(*Decoy, []int), onLost func(*
 					b = b[n:]
 				}
 				syscall.Close(fd)
+				wakeReaders(aside, s.stop.Load)
 			}()
 			if problem != "" {
 				return
@@ -159,19 +157,6 @@ func (d *Decoy) takeAside(fd int) (aside, problem string) {
 		}
 	}
 	return aside, d.checkLocked()
-}
-
-func readersOf(path string) []int {
-	out, _ := exec.Command(tool("lsof"), "-w", "-n", "-P", "-Fp", "--", path).Output()
-	var pids []int
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(l, "p") {
-			if n, err := strconv.Atoi(l[1:]); err == nil && n != os.Getpid() {
-				pids = append(pids, n)
-			}
-		}
-	}
-	return pids
 }
 
 // Absolute paths, so a poisoned PATH can't swap the tools we rely on.

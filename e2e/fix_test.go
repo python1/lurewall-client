@@ -300,3 +300,21 @@ func TestFixProjectDecoyCanBeRemoved(t *testing.T) {
 		t.Error("removing it on purpose raised an alert")
 	}
 }
+
+// Found while fixing run 3: with two readers on one pipe, macOS sometimes wakes
+// only one of them at the end, and the other hung.
+func TestTwoReadersAtOnceBothFinish(t *testing.T) {
+	r := start(t, "")
+	for round := 0; round < 12; round++ {
+		both := []*prog{r.run("left", "read="+r.a, "exit"), r.run("right", "read="+r.a, "exit")}
+		for _, p := range both {
+			done := make(chan struct{})
+			go func() { p.cmd.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("round %d: a reader hung", round)
+			}
+		}
+	}
+}

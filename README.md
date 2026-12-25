@@ -38,7 +38,7 @@ pipe to read it, the system makes it wait until something writes to the other
 end. The client is on that other end. So:
 
 1. The program opens the decoy and waits.
-2. The client asks macOS which process has the pipe open (`lsof`).
+2. The client asks macOS which process has the pipe open.
 3. It applies the rule. In alert-only mode it records the read. With pausing on,
    and a second sign present, it freezes the program here.
 4. Only then does it write the fake contents.
