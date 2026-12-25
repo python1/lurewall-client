@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -66,6 +67,12 @@ func powershell() string {
 	return os.Getenv("SystemRoot") + `\System32\WindowsPowerShell\v1.0\powershell.exe`
 }
 
+// powershellEnv pins Windows PowerShell to its own modules. Started from
+// PowerShell 7 it would inherit that version's module path and fail to load them.
+func powershellEnv(extra ...string) []string {
+	return append(append(os.Environ(), "PSModulePath="+os.Getenv("SystemRoot")+`\System32\WindowsPowerShell\v1.0\Modules`), extra...)
+}
+
 func enableDeepWatch(a *App) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -73,7 +80,7 @@ func enableDeepWatch(a *App) error {
 	}
 	c := hidden(exec.Command(powershell(), "-NoProfile", "-NonInteractive", "-Command",
 		"$ErrorActionPreference='Stop'; Start-Process -FilePath $env:LWC_EXE -ArgumentList @('helper',$env:LWC_PORT,$env:LWC_PID) -Verb RunAs -WindowStyle Hidden"))
-	c.Env = append(os.Environ(), "LWC_EXE="+exe, fmt.Sprintf("LWC_PORT=%d", a.port), fmt.Sprintf("LWC_PID=%d", os.Getpid()))
+	c.Env = powershellEnv("LWC_EXE="+exe, fmt.Sprintf("LWC_PORT=%d", a.port), fmt.Sprintf("LWC_PID=%d", os.Getpid()))
 	if out, err := c.CombinedOutput(); err != nil {
 		return fmt.Errorf("file watching was not turned on (%s)", firstLine(string(out)))
 	}
@@ -92,7 +99,9 @@ func firstLine(s string) string {
 }
 
 // auditScript runs elevated. It audits reads of the listed decoys only, and
-// restores the previous audit policy when its list file disappears.
+// restores the previous audit policy when its list file disappears. The mutex
+// makes a new helper wait for an old one to finish restoring: otherwise the old
+// one would switch auditing off underneath it.
 const auditScript = `
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding $false
@@ -109,9 +118,14 @@ function Had($g){
   return (($v -band 1) -eq 1)
 }
 function Say($o){ [Console]::Out.WriteLine((ConvertTo-Json -Compress -InputObject $o)); [Console]::Out.Flush() }
-$hadFs=Had $fs; $hadPc=Had $pc
 $sent=@{}
+$mine=$false; $ready=$false
+$mutex=New-Object Threading.Mutex $false,'Global\LurewallClientAudit'
 try {
+  try { $mine=$mutex.WaitOne(20000) }
+  catch { if($_.Exception.GetBaseException() -is [Threading.AbandonedMutexException]){ $mine=$true } else { throw } }
+  if(-not $mine){ throw 'Another copy of Lurewall Client is already using file watching.' }
+  $hadFs=Had $fs; $hadPc=Had $pc; $ready=$true
   & $auditpol /set /subcategory:$fs /success:enable | Out-Null
   if($LASTEXITCODE -ne 0){ throw 'Windows refused to turn on file auditing. A company policy may control it.' }
   & $auditpol /set /subcategory:$pc /success:enable | Out-Null
@@ -146,8 +160,9 @@ try {
   }
 } catch { Say @{t='error';msg=$_.Exception.Message} }
 finally {
-  if(-not $hadFs){ & $auditpol /set /subcategory:$fs /success:disable | Out-Null }
-  if(-not $hadPc){ & $auditpol /set /subcategory:$pc /success:disable | Out-Null }
+  if($ready -and -not $hadFs){ & $auditpol /set /subcategory:$fs /success:disable | Out-Null }
+  if($ready -and -not $hadPc){ & $auditpol /set /subcategory:$pc /success:disable | Out-Null }
+  if($mine){ $mutex.ReleaseMutex() }
 }
 `
 
@@ -155,6 +170,14 @@ finally {
 func runHelper(port, parent string) error {
 	st, err := readState(dataDir())
 	if err != nil || fmt.Sprint(st.Port) != port {
+		return fmt.Errorf("client is not running")
+	}
+	pid, err := strconv.Atoi(parent)
+	if err != nil || pid != st.PID {
+		return fmt.Errorf("client is not running")
+	}
+	client, err := os.FindProcess(pid)
+	if err != nil {
 		return fmt.Errorf("client is not running")
 	}
 	c := hidden(exec.Command(powershell(), "-NoProfile", "-NonInteractive", "-Command", auditScript))
@@ -167,7 +190,7 @@ func runHelper(port, parent string) error {
 	if err := os.WriteFile(list, nil, 0o600); err != nil {
 		return err
 	}
-	c.Env = append(os.Environ(), "LWC_LIST="+list, fmt.Sprintf("LWC_HELPER=%d", os.Getpid()))
+	c.Env = powershellEnv("LWC_LIST="+list, fmt.Sprintf("LWC_HELPER=%d", os.Getpid()))
 	out, err := c.StdoutPipe()
 	if err != nil {
 		return err
@@ -183,6 +206,11 @@ func runHelper(port, parent string) error {
 		r.Header.Set("X-LWC-Token", st.Token)
 		return (&http.Client{Timeout: 20 * time.Second}).Do(r)
 	}
+	go func() { // the client is gone: let the script restore the audit policy now
+		if _, err := client.Wait(); err == nil {
+			os.Remove(list)
+		}
+	}()
 	go func() { // hand over new decoys; close the script when the client goes away
 		prev, misses := "", 0
 		for misses < 4 {
