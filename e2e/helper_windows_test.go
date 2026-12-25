@@ -8,8 +8,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -28,18 +28,25 @@ func TestFixHelperUnderAnotherAdministrator(t *testing.T) {
 	if out, err := exec.Command("net", "localgroup", "Administrators", name, "/add").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	root := os.Getenv("SystemRoot") + `\System32\WindowsPowerShell\v1.0\`
+	// A scheduled task with highest privileges gives that account its full
+	// administrator rights, as the approval prompt would. An ordinary sign-in
+	// would hold them back.
+	const task = "lwc-other-admin-helper"
+	t.Cleanup(func() { exec.Command("schtasks", "/delete", "/f", "/tn", task).Run() })
 	r := startWith(t, "", func(r *rig, code string) {
-		c := exec.Command(root+"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-			`$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString $env:T_PASS -AsPlainText -Force; `+
-				`$c=New-Object Management.Automation.PSCredential ("$env:COMPUTERNAME\$env:T_USER",$s); `+
-				`Start-Process -FilePath $env:T_EXE -ArgumentList @('helper',$env:T_PORT,$env:T_PID,$env:T_CODE) -Credential $c -LoadUserProfile -WorkingDirectory $env:SystemRoot -WindowStyle Hidden`)
-		c.Env = append(os.Environ(), "PSModulePath="+root+"Modules", "T_PASS="+pass, "T_USER="+name, "T_EXE="+exe("lurewall-client"),
-			fmt.Sprintf("T_PORT=%d", r.info().Port), fmt.Sprintf("T_PID=%d", r.client.Process.Pid), "T_CODE="+code)
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("%v %s", err, out)
+		run := fmt.Sprintf("%s helper %d %d %s", exe("lurewall-client"), r.info().Port, r.client.Process.Pid, code)
+		for _, a := range [][]string{
+			{"/create", "/f", "/tn", task, "/tr", run, "/sc", "once", "/st", "23:59", "/rl", "HIGHEST", "/ru", name, "/rp", pass},
+			{"/run", "/tn", task},
+		} {
+			if out, err := exec.Command("schtasks", a...).CombinedOutput(); err != nil {
+				t.Fatalf("schtasks %s: %v %s", a[0], err, out)
+			}
 		}
 	})
+	if out, err := exec.Command("tasklist", "/v", "/fo", "csv", "/fi", "imagename eq lurewall-client.exe").CombinedOutput(); err != nil || !strings.Contains(string(out), name) {
+		t.Errorf("the helper is not running as %s: %v %s", name, err, out)
+	}
 	r.run("seen", "read="+r.a)
 	r.until("seen", "watching")
 }
