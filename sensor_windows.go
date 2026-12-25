@@ -35,6 +35,16 @@ func createDecoy(d *Decoy) error {
 
 func samePath(a, b string) bool { return strings.EqualFold(a, b) }
 
+// realPath expands short names (RUNNER~1) and links. One file can be spelled
+// several ways, and the audit log need not use the spelling we planted it with.
+// It reads no file contents, so it never sets off a decoy.
+func realPath(p string) string {
+	if full, err := filepath.EvalSymlinks(p); err == nil {
+		return full
+	}
+	return p
+}
+
 func watchDecoy(*DecoySet, *Decoy, func(*Decoy, []int)) {}
 
 func sensorNote(a *App) (string, string) {

@@ -22,6 +22,9 @@ func createDecoy(d *Decoy) error { return syscall.Mkfifo(d.Path, 0o600) }
 
 func samePath(a, b string) bool { return a == b }
 
+// Only Windows matches reads by path; here the pipe itself says who is reading.
+func realPath(p string) string { return p }
+
 func watchDecoy(s *DecoySet, d *Decoy, onRead func(*Decoy, []int)) {
 	go func() {
 		for !s.stop.Load() {

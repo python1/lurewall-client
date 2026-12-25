@@ -29,6 +29,7 @@ type Decoy struct {
 	Armed   bool     `json:"-"`
 	Hits    int      `json:"-"`
 	body    []byte
+	real    string // Path with short names and links resolved
 }
 
 type DecoySet struct {
@@ -153,6 +154,9 @@ func (s *DecoySet) plant(r recipe, base string, project bool) (*Decoy, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
+	s.mu.Lock()
+	d.real = realPath(p) // now, while the file is sure to exist
+	s.mu.Unlock()
 	return d, nil
 }
 
@@ -163,8 +167,11 @@ func (s *DecoySet) all() []*Decoy {
 }
 
 func (s *DecoySet) byPath(p string) *Decoy {
-	for _, d := range s.all() {
-		if samePath(d.Path, p) {
+	full := realPath(p)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.list {
+		if samePath(d.Path, p) || d.real != "" && samePath(d.real, full) {
 			return d
 		}
 	}
