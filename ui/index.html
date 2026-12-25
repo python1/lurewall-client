@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lurewall Client</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314232c'/%3E%3Cpath d='M20 6v12a5 5 0 1 1-10 0' fill='none' stroke='%23ff7a45' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#e9eef0;--panel:#fff;--ink:#14232c;--soft:#51636e;--line:#cfd9dd;--calm:#176b52;--calmbg:#dcefe8;--lure:#c2430f;--lurebg:#fde7dc;--btn:#14232c;--btnink:#fff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--bg:#0d161c;--panel:#14212a;--ink:#e7eef1;--soft:#9db0ba;--line:#263842;--calm:#6fd3b1;--calmbg:#12362c;--lure:#ff8a5c;--lurebg:#3d2116;--btn:#e7eef1;--btnink:#0d161c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);background:none;border-radius:8px;padding:7px 14px;font-weight:550}
+button:hover{border-color:var(--soft)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--lure);outline-offset:2px}
+button.main{background:var(--btn);color:var(--btnink);border-color:var(--btn)}button.stop{background:var(--lure);border-color:var(--lure);color:var(--panel)}
+.wrap{display:grid;grid-template-columns:330px 1fr;min-height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:26px 24px;display:flex;flex-direction:column;gap:26px}
+main{padding:34px 40px 60px;max-width:860px}
+.brand{display:flex;gap:10px;align-items:center;font-weight:650}.brand svg{width:26px;height:26px}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;font-weight:680;text-wrap:balance}h2{font-size:15px;margin:0 0 8px;font-weight:650}
+p{margin:0}.soft{color:var(--soft)}.small{font-size:13px}.mono{font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
+.lead{color:var(--soft);max-width:60ch}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.decoys{list-style:none;margin:0;padding:0}.decoys li{padding:8px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:14px 1fr auto;gap:8px;align-items:baseline}
+.dot{width:9px;height:9px;border-radius:50%;border:2px solid var(--soft)}.dot.on{background:var(--calm);border-color:var(--calm)}.dot.hit{background:var(--lure);border-color:var(--lure)}
+.set{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.sw{width:42px;height:24px;border-radius:12px;padding:0;position:relative;background:var(--line);flex:none;border:0}.sw::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:var(--panel);left:3px;top:3px;transition:left .15s}.sw[aria-checked=true]{background:var(--calm)}.sw[aria-checked=true]::after{left:21px}
+.note{padding:12px 16px;border-radius:10px;background:var(--lurebg);margin:18px 0 0;display:flex;gap:14px;align-items:center;justify-content:space-between}
+.inc{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 24px;margin-top:18px}.inc.paused,.inc.alert{border:2px solid var(--lure)}
+.inc header{display:flex;justify-content:space-between;gap:16px;align-items:start}.inc h3{margin:0;font-size:20px;letter-spacing:-.01em}
+.tag{font-size:13px;font-weight:600;padding:3px 10px;border-radius:7px;background:var(--bg);white-space:nowrap}.paused .tag,.alert .tag{background:var(--lurebg);color:var(--lure)}
+.steps{list-style:none;margin:16px 0 0;padding:0}.steps li{display:grid;grid-template-columns:16px 1fr auto;gap:12px;padding:0 0 14px;position:relative}
+.steps li::before{content:"";width:12px;height:12px;border-radius:50%;border:2.5px solid var(--soft);background:var(--panel);margin-top:5px;z-index:1}.steps li.decoy::before{border-color:var(--lure)}.steps li.signal::before{border-color:var(--lure);background:var(--lure)}.steps li.action::before{border-radius:3px;background:var(--ink);border-color:var(--ink)}
+.steps li:not(:last-child)::after{content:"";position:absolute;left:5px;top:16px;bottom:-5px;width:2px;background:var(--line)}
+.steps time{font-variant-numeric:tabular-nums}.acts{margin-top:6px}
+.calm{margin-top:26px;padding:26px 28px;border-radius:14px;background:var(--calmbg)}.calm h2{color:var(--calm);font-size:18px}
+#msg{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:10px;max-width:min(90vw,620px)}#msg:empty{display:none}
+form.row input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}main{padding:26px 20px;order:-1}aside{border:0;border-top:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><div class="wrap">
+<aside>
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M20 4v14a6 6 0 1 1-12 0" fill="none" stroke="var(--lure)" stroke-width="3.4" stroke-linecap="round"/></svg>Lurewall Client</div>
+<section><h2>Decoys</h2><ul class="decoys" id="decoys"></ul>
+<form class="row" id="proj" style="margin-top:10px"><input id="dir" aria-label="Project folder path" placeholder="Path to a project folder"><button>Add decoy</button></form></section>
+<section><h2>What it can miss</h2><p class="small soft" id="limits"></p></section>
+<section id="settings"><h2>Settings</h2></section>
+<section id="trust"></section>
+<section><h2>Signed log</h2><p class="small soft" id="logs">Every decision is signed and chained to the one before it.</p><div class="row" style="margin-top:8px"><button id="verify">Check the log</button><button id="quit">Quit</button></div></section>
+<p class="small soft" id="by"></p></aside>
+<main><h1 id="head">Connecting</h1><p class="lead" id="lead"></p><div id="notes"></div><div id="list"></div></main></div><div id="msg" role="status"></div>
+<script>
+const $=i=>document.getElementById(i);let token='',S=null,last='',timer;
+try{token=sessionStorage.getItem('t')||''}catch{}
+const el=(t,a={},...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(a))n==='on'?e.onclick=v:n in e&&n!=='role'?e[n]=v:e.setAttribute(n,v);e.append(...k.filter(x=>x!=null));return e};
+function say(t){$('msg').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('msg').textContent='',6000)}
+async function api(m,p,b){const r=await fetch(p,{method:m,headers:{'X-LWC-Token':token},body:b&&JSON.stringify(b)});if(r.status===403)throw{auth:1};const j=await r.json();if(!r.ok)throw{message:j.error};return j}
+async function go(d,id='',value=''){try{draw(await api('POST','/api/act',{do:d,id,value}));return true}catch(e){say(e.message||'The client did not answer.');return false}}
+const TAG={watching:'Watching',paused:'Paused',alert:'Alert',resumed:'Allowed',killed:'Stopped',trusted:'Trusted',ended:'Exited',unknown:'Not identified'};
+function sw(label,on,help,f){const b=el('button',{className:'sw',role:'switch','aria-checked':String(on),'aria-label':label,on:f,disabled:!f});return el('div',{className:'set'},el('div',{},el('div',{textContent:label}),help?el('p',{className:'small soft',textContent:help}):null),b)}
+function card(i){const open=['paused','alert','watching'].includes(i.status);
+const c=el('article',{className:'inc '+i.status},el('header',{},el('div',{},el('h3',{textContent:i.name}),i.chain&&i.actor.pid?el('p',{className:'small soft',textContent:(i.chain.length>1?i.chain.join(' started ')+', ':'')+'process '+i.actor.pid}):null,i.actor.path?el('p',{className:'mono soft',textContent:i.actor.path}):null),el('span',{className:'tag',textContent:TAG[i.status]||i.status})),
+el('ol',{className:'steps'},...(i.steps||[]).map(s=>el('li',{className:s.kind},el('span',{textContent:s.text}),el('time',{className:'small soft',textContent:new Date(s.ts).toLocaleTimeString()})))));
+if(open&&i.actor.pid)c.append(el('div',{className:'row acts'},i.protected?null:el('button',{className:'stop',textContent:'Stop it',on:()=>go('kill',i.id)}),el('button',{textContent:i.status==='paused'?'Let it continue':'Ignore this time',on:()=>go('resume',i.id)}),i.test?null:el('button',{textContent:'Always trust',on:()=>confirm('Trust '+i.name+' from now on? It will be able to read decoys without being paused.')&&go('trust',i.id)})));
+return c}
+function draw(s){const k=JSON.stringify(s);if(k===last)return;last=k;S=s;
+const p=s.incidents.filter(i=>i.status==='paused'),w=s.incidents.filter(i=>i.status==='alert'),off=s.sensor!=='ok';
+$('head').textContent=p.length?(p.length===1?p[0].name+' is paused':p.length+' programs are paused'):w.length?w[0].name+' looks hostile':off?'Not watching yet':'Watching';
+$('lead').textContent=p.length?'It read a decoy, then showed a second warning sign. It is frozen until you decide.':w.length?'It read a decoy and showed a second warning sign. It was reported and is still running unless you stop it.':off?s.sensorNote:s.mode==='protect'?'No honest program needs these decoys. One read raises a warning. A second sign pauses the program until you decide.':'No honest program needs these decoys. One read raises a warning, and a second sign raises an alert. Nothing is paused.';
+document.title=(p.length?'Paused: ':'')+'Lurewall Client';
+const n=[];if(off)n.push(el('div',{className:'note'},el('span',{textContent:'Turn on file watching to see which program reads a decoy.'}),el('button',{className:'main',textContent:'Turn on',on:()=>go('deepwatch')})));if(s.logNote)n.push(el('div',{className:'note'},s.logNote));$('notes').replaceChildren(...n);
+const l=s.incidents.map(card);$('list').replaceChildren(el('div',{className:'calm'},el('h2',{textContent:s.incidents.length?'Try it again':'See it work'}),el('p',{textContent:'Run a harmless program that reads two decoys. '+(s.mode==='protect'?'It goes through the real detection and really gets paused.':'It goes through the real detection and raises a real alert.')}),el('div',{className:'row',style:'margin-top:14px'},el('button',{className:'main',disabled:s.testing||off,textContent:s.testing?'Test running':'Run a safe test',on:()=>go('test')}))),...l);if(l.length){$('list').append($('list').firstChild)}
+$('decoys').replaceChildren(...s.decoys.map(d=>el('li',{},el('span',{className:'dot '+(d.hits?'hit':d.armed?'on':'')}),el('div',{},el('div',{textContent:d.kind}),el('div',{className:'mono soft',textContent:d.path})),el('span',{className:'small soft',textContent:d.hits?d.hits+(d.hits>1?' reads':' read'):d.armed?'Set':'Waiting'}))));
+$('settings').replaceChildren(el('h2',{textContent:'Settings'}),sw('Pause suspicious programs',s.mode==='protect',s.pauseAllowed?'Off by default: programs are only reported. System and security programs are never paused.':'Locked off on this system until pausing passes its live tests here.',s.pauseAllowed?()=>{if(s.mode==='protect'||confirm('Let Lurewall Client freeze a program after two warning signs? You decide what happens to it next.'))go('mode','',s.mode==='protect'?'alert':'protect')}:null),s.os==='linux'?'':sw('Start when I log in',s.autostart,'',()=>go('autostart','',s.autostart?'off':'on')));
+$('trust').replaceChildren(...((s.trusted||[]).length?[el('h2',{textContent:'Trusted programs'}),...s.trusted.map(t=>el('div',{className:'set'},el('div',{},el('div',{textContent:t.name}),el('div',{className:'mono soft',textContent:t.path})),el('button',{textContent:'Remove',on:()=>go('untrust','',t.name+'\0'+t.path)})))]:[]));$('trust').hidden=!(s.trusted||[]).length;
+$('limits').textContent=s.limits;$('by').textContent='Version '+s.version+'. Created by Paul Charydczak.'}
+$('proj').onsubmit=async e=>{e.preventDefault();if(await go('project','',$('dir').value)){$('dir').value='';say('Decoy added.')}};
+$('verify').onclick=async()=>{try{const r=await api('GET','/api/verify');$('logs').textContent=r.ok?r.entries+' entries checked. The log is complete and unaltered.':'Problem found: '+r.problem}catch{say('The client did not answer.')}};
+let bye=false;$('quit').onclick=async()=>{if(confirm('Quit and remove every decoy? This computer will not be watched until you open the app again.')&&await go('quit')){bye=true;$('head').textContent='Lurewall Client has quit';$('lead').textContent='The decoys are gone. You can close this window.';$('list').replaceChildren();$('notes').replaceChildren()}};
+(async()=>{const c=location.hash.slice(1);if(c){history.replaceState(0,'',location.pathname);const r=await fetch('/session',{method:'POST',body:c});if(r.ok){token=(await r.json()).token;try{sessionStorage.setItem('t',token)}catch{}}}
+for(;;){if(bye)return;try{draw(await api('GET','/api/state'))}catch(e){last='';$('head').textContent=e.auth?'Open the app again':'The client is not running';$('lead').textContent=e.auth?'This window has expired. Open Lurewall Client from your apps.':'Nothing is being watched. Open Lurewall Client to start it.';$('list').replaceChildren();$('notes').replaceChildren()}await new Promise(r=>setTimeout(r,900))}})();
+</script></body></html>

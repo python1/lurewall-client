@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// stub is a harmless stand-in for programs in the live tests. It is copied
+// under different names, writes a heartbeat so a freeze is visible from
+// outside, and runs small steps: read, shread, connect, spawn, sleep.
+package main
+
+import (
+	"net"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func main() {
+	out := os.Args[1] // heartbeat file; what was read goes to <out>.got
+	go func() {
+		for i := 0; ; i++ {
+			_ = os.WriteFile(out, []byte(strconv.Itoa(i)), 0o600)
+			time.Sleep(80 * time.Millisecond)
+		}
+	}()
+	keep := func(b []byte) {
+		f, err := os.OpenFile(out+".got", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = f.Write(b)
+			f.Close()
+		}
+	}
+	for _, step := range os.Args[2:] {
+		do, arg, _ := strings.Cut(step, "=")
+		switch do {
+		case "read":
+			b, _ := os.ReadFile(arg)
+			keep(b)
+		case "shread": // the way an AI agent does it: through a shell
+			c := exec.Command("/bin/sh", "-c", `cat "$0"; true`, arg)
+			if runtime.GOOS == "windows" {
+				c = exec.Command("cmd", "/c", "type", arg)
+			}
+			b, _ := c.Output()
+			keep(b)
+		case "connect":
+			if c, err := net.Dial("tcp", arg); err == nil {
+				defer c.Close()
+			}
+		case "spawn": // spawn=exe|out|step|step
+			f := strings.Split(arg, "|")
+			c := exec.Command(f[0], f[1:]...)
+			if c.Start() == nil {
+				go func() { _ = c.Wait() }()
+			}
+		case "sleep":
+			n, _ := strconv.Atoi(arg)
+			time.Sleep(time.Duration(n) * time.Millisecond)
+		case "exit":
+			return
+		}
+	}
+	time.Sleep(90 * time.Second)
+}
