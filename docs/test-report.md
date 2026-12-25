@@ -1,15 +1,22 @@
 # Test report, 25 December 2026
 
-| | Linux (isolated workspace) | macOS | Windows |
-|---|---|---|---|
-| Compiles, passes `go vet` | yes | yes | yes |
-| Unit tests | pass | not run | not run |
-| Live attack tests | 11 of 11 pass | **not run** | **not run** |
-| Pausing | opt-in | locked off | locked off |
+Run 6 results: pending.
 
-The Mac sensor code is the same code that ran on Linux, but macOS may behave
-differently. The Windows sensor has never been run. Wine was tried and crashed
-on start in the workspace, so it proves nothing either way.
+## Not tested yet
+
+- A real approval prompt on Windows, asked for by a standard user.
+- A real Windows sign-out or shutdown (only its messages are sent).
+- Notifications on a real desktop.
+
+## Unexplained
+
+In run 4 on macOS, `TestBlamesOnlyTheCulprit` said an innocent neighbour was
+frozen and `TestNeverPauseList` said `MsMpEng` was paused. The client had recorded
+an alert for `MsMpEng`, not a pause, and it was running again moments later. For
+the neighbour there is no such evidence either way. The cause was not found. Since
+then the tests write their heartbeat in one step, and a test that sees a freeze
+compares the client's signed pause list with the system's own process state. This
+is not counted as fixed.
 
 ## The wrong-blame bug
 

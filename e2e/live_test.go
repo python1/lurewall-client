@@ -83,13 +83,7 @@ func startWith(t *testing.T, mode string, helper func(*rig, string)) *rig {
 	home := t.TempDir()
 	r := &rig{t: t, home: home, a: filepath.Join(home, ".aws", "credentials.bak"), b: filepath.Join(home, ".npmrc.bak"), helper: helper}
 	r.env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "LWC_DATA="+filepath.Join(home, "data"), "LWC_QUIET=1", "LWC_PAUSE_TEST=1")
-	t.Cleanup(func() { // set first, so a failed start is cleaned up too
-		if r.client != nil && r.client.Process != nil {
-			r.client.Process.Kill()
-			r.client.Wait()
-			time.Sleep(700 * time.Millisecond)
-		}
-	})
+	t.Cleanup(r.stopEverything) // set first, so a failed start is cleaned up too
 	r.launch()
 	if mode != "" {
 		if err := r.do("mode", "", mode); err != nil {
