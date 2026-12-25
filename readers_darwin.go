@@ -5,35 +5,21 @@ package main
 import (
 	"encoding/binary"
 	"os"
-	"slices"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
-// readersOf returns the processes that have this pipe open for reading.
+// listReaders asks the kernel who has this pipe open for reading.
 //
 // lsof can't answer that on macOS: it knows no device number for a named pipe,
-// so a search by path never matches. This asks the kernel directly.
-func readersOf(path string) []int {
+// so a search by path never matches.
+func listReaders(path string) []int {
 	var st syscall.Stat_t
 	if syscall.Lstat(path, &st) != nil {
 		return nil
 	}
-	// The readers were woken a moment ago and may still be on their way out of
-	// open(), when their new file is not listed yet. Nobody else can join them
-	// now, so stop once two looks in a row agree. With nobody there, give up
-	// after about 90 ms: it opened the pipe and left at once.
-	var last []int
-	for wait := 3 * time.Millisecond; ; wait *= 2 {
-		time.Sleep(wait)
-		pids := pipeReaders(st.Ino)
-		slices.Sort(pids)
-		if len(pids) > 0 && slices.Equal(pids, last) || wait > 40*time.Millisecond {
-			return pids
-		}
-		last = pids
-	}
+	return pipeReaders(st.Ino)
 }
 
 // wakeReaders frees programs that macOS forgot to tell the data has ended. When

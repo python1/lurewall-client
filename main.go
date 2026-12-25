@@ -235,6 +235,7 @@ func run() error {
 	go a.serve(ln)
 	go a.checkDecoys()
 	go a.watchNetwork()
+	go a.watchForHang(10 * time.Second)
 	go sampleNetwork(a.quit)
 	if !usePipes {
 		go func() { // Windows: keep recent parents known, so short-lived readers can be traced

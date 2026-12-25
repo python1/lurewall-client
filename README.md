@@ -19,7 +19,8 @@ Created by Paul Charydczak. License: AGPL-3.0-only.
 3. A second sign raises an alert: a second decoy, or a new outside connection.
    Different programs reading different decoys within five minutes raise one
    combined alert. That one never pauses anything.
-4. Every decision goes into a signed, chained log in Lurewall's format.
+4. Every decision goes into a signed, chained log in Lurewall's format. If
+   anything is ever paused, the log names each process, with its ID and start time.
 
 **Alert-only is the default. Nothing is paused.** Pausing is opt-in, and today it
 is locked off on every system. Linux is only a test platform.

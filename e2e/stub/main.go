@@ -6,6 +6,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -18,9 +19,22 @@ import (
 func main() {
 	out := os.Args[1] // heartbeat file; what was read goes to <out>.got
 	go func() {
+		_ = os.WriteFile(out+".pid", []byte(strconv.Itoa(os.Getpid())), 0o600)
+		last := time.Now()
 		for i := 0; ; i++ {
-			_ = os.WriteFile(out, []byte(strconv.Itoa(i)), 0o600)
+			// One write over the old number: a reader never finds the file empty.
+			if f, err := os.OpenFile(out, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				_, _ = f.WriteAt([]byte(fmt.Sprintf("%010d", i)), 0)
+				f.Close()
+			}
 			time.Sleep(80 * time.Millisecond)
+			if gap := time.Since(last); gap > 300*time.Millisecond { // for the verdict on a freeze
+				if f, err := os.OpenFile(out+".late", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+					fmt.Fprintf(f, "%s stood still for %s\n", time.Now().Format("15:04:05.000"), gap.Round(time.Millisecond))
+					f.Close()
+				}
+			}
+			last = time.Now()
 		}
 	}()
 	keep := func(b []byte) {

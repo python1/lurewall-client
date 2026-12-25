@@ -79,7 +79,11 @@ func (t *ProcTable) lookup(pids []int) map[int]Proc {
 func (t *ProcTable) add(p Proc) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if old, ok := t.m[p.PID]; ok && old.Start != 0 && time.Since(t.seen[p.PID]) < time.Second {
+	old, ok := t.m[p.PID]
+	if ok && p.Start != 0 && p.Start <= old.Start+1500 { // the same one, or an older one with its ID
+		return
+	}
+	if ok && p.Start == 0 && old.Start != 0 && time.Since(t.seen[p.PID]) < time.Second {
 		return
 	}
 	t.m[p.PID], t.seen[p.PID] = p, time.Now()
@@ -160,8 +164,13 @@ func parentOf(p Proc, table map[int]Proc) (Proc, bool) {
 // ownLine is this client and everything it was started from.
 func ownLine(self int, table map[int]Proc) map[int]bool {
 	off := map[int]bool{self: true}
-	for p, ok := table[self]; ok && len(off) < 64; p, ok = parentOf(p, table) {
+	p, ok := table[self]
+	for ok {
 		off[p.PID] = true
+		// A reused ID can make two processes look like each other's parent.
+		if p, ok = parentOf(p, table); off[p.PID] {
+			break
+		}
 	}
 	return off
 }
@@ -183,11 +192,13 @@ func findActor(pid, self int, table map[int]Proc) (Proc, []Proc, bool) {
 	}
 	off := ownLine(self, table)
 	chain, above := []Proc{cur}, Proc{} // reader first, for now
+	seen := map[int]bool{cur.PID: true}
 	for len(chain) < 64 {
 		up, ok := parentOf(cur, table)
-		if !ok {
+		if !ok || seen[up.PID] {
 			break
 		}
+		seen[up.PID] = true
 		if off[up.PID] || protected(up) {
 			above = up
 			break

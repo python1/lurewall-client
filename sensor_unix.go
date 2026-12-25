@@ -6,6 +6,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -101,8 +102,25 @@ func watchDecoy(s *DecoySet, d *Decoy, onRead func(*Decoy, []int), onLost func(*
 			}
 			go func() {
 				defer os.Remove(aside)
-				pids := readersOf(aside)
-				onRead(d, pids) // returns only after any pause has been applied
+				// Every reader waits until we write, so look until no new one
+				// turns up: one that was slow to open must not slip past.
+				seen := map[int]bool{}
+				for first := true; ; first = false {
+					var pids []int
+					for _, p := range readersOf(aside) {
+						if !seen[p] {
+							seen[p] = true
+							pids = append(pids, p)
+						}
+					}
+					if len(pids) == 0 && !first {
+						break
+					}
+					onRead(d, pids) // returns only after any pause has been applied
+					if len(pids) == 0 {
+						break
+					}
+				}
 				for b := d.body; len(b) > 0; {
 					n, e := syscall.Write(fd, b)
 					if e == syscall.EINTR {
@@ -140,26 +158,48 @@ func (d *Decoy) takeAside(fd int) (aside, problem string) {
 		return "", p
 	}
 	aside = d.Path + asideMark + randFrom(alnum, 12)
-	if os.Rename(d.Path, aside) != nil {
+	if syscall.Mkfifo(aside, 0o600) != nil {
+		return "", d.checkLocked()
+	}
+	fresh, err := identify(aside)
+	if err != nil {
+		return "", d.checkLocked()
+	}
+	if err := exchange(aside, d.Path); err != nil {
+		_ = os.Remove(aside)
 		return "", d.checkLocked()
 	}
 	if id, err := identify(aside); err != nil || !id.same(d.id) {
-		// Swapped in the last instant: put theirs back and leave it alone.
-		if _, e := os.Lstat(d.Path); os.IsNotExist(e) {
-			_ = os.Rename(aside, d.Path)
+		// Theirs was swapped in at the last instant: give it back untouched.
+		if exchange(aside, d.Path) == nil {
+			if id, err := identify(aside); err == nil && id.same(fresh) {
+				_ = os.Remove(aside)
+			}
 		}
 		return "", d.checkLocked()
 	}
-	if syscall.Mkfifo(d.Path, 0o600) == nil { // refuses if anything is there
-		if id, err := identify(d.Path); err == nil {
-			d.id = id
-			return aside, ""
-		}
-	}
-	return aside, d.checkLocked()
+	d.id = fresh
+	return aside, ""
 }
 
 func watchSession(func()) {} // the system sends a signal instead
+
+// readersOf returns the programs that have this pipe open for reading. They were
+// woken a moment ago and may still be on their way out of open(), when their new
+// file is not listed yet, so it stops once two looks in a row agree. With nobody
+// there it soon gives up: that program opened the pipe and left at once.
+func readersOf(path string) []int {
+	var last []int
+	for wait := 3 * time.Millisecond; ; wait *= 2 {
+		time.Sleep(wait)
+		pids := listReaders(path)
+		slices.Sort(pids)
+		if len(pids) > 0 && slices.Equal(pids, last) || wait > 40*time.Millisecond {
+			return pids
+		}
+		last = pids
+	}
+}
 
 // Absolute paths, so a poisoned PATH can't swap the tools we rely on.
 func tool(name string) string {

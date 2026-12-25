@@ -188,8 +188,9 @@ try {
       $last=$e.RecordId
       $d=@{}
       foreach($n in ([xml]$e.ToXml()).Event.EventData.Data){ $d[$n.Name]=$n.'#text' }
-      if($e.Id -eq 4688){ Say @{t='proc';pid=$d['NewProcessId'];ppid=$d['ProcessId'];exe=$d['NewProcessName']} }
-      else { Say @{t='read';pid=$d['ProcessId'];exe=$d['ProcessName'];path=$d['ObjectName'];ts=[string][int64]($e.TimeCreated.ToUniversalTime()-[datetime]'1970-01-01').TotalMilliseconds} }
+      $ts=[string][int64]($e.TimeCreated.ToUniversalTime()-[datetime]'1970-01-01').TotalMilliseconds
+      if($e.Id -eq 4688){ Say @{t='proc';pid=$d['NewProcessId'];ppid=$d['ProcessId'];exe=$d['NewProcessName'];ts=$ts} }
+      else { Say @{t='read';pid=$d['ProcessId'];exe=$d['ProcessName'];path=$d['ObjectName'];ts=$ts} }
     }
     Say @{t='alive'}
     Start-Sleep -Milliseconds 300

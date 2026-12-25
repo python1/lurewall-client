@@ -92,6 +92,34 @@ func TestDecoyStateIsRaceSafe(t *testing.T) {
 	}
 }
 
+func TestReusedIDsAreToldApart(t *testing.T) {
+	pt := newProcTable()
+	pt.add(Proc{PID: 5, Name: "old", Start: 100000})
+	pt.add(Proc{PID: 5, Name: "late news of an older one", Start: 50000})
+	if n := pt.m[5].Name; n != "old" {
+		t.Errorf("replaced by %q", n)
+	}
+	pt.add(Proc{PID: 5, Name: "new", Start: 200000})
+	if n := pt.m[5].Name; n != "new" {
+		t.Errorf("a new program is still taken for %q", n)
+	}
+}
+
+func TestAStuckClientSaysWhere(t *testing.T) {
+	a := testApp(t)
+	defer close(a.quit)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	go a.watchForHang(100 * time.Millisecond)
+	for i := 0; i < 50; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if b, _ := os.ReadFile(a.hangFile()); strings.Contains(string(b), "TestAStuckClientSaysWhere") {
+			return
+		}
+	}
+	t.Error("nothing was written down")
+}
+
 // TestSleeper is not a test: it is the program the next one tries to pause.
 func TestSleeper(t *testing.T) {
 	if os.Getenv("LWC_SLEEPER") != "" {

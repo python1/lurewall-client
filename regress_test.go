@@ -2,7 +2,10 @@
 
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // These also compile against the first version, to show they fail there.
 
@@ -30,5 +33,30 @@ func TestFixPausingIsLockedEverywhere(t *testing.T) {
 		if on {
 			t.Errorf("pausing is unlocked on %s", os)
 		}
+	}
+}
+
+// Windows reuses process IDs. A record of a program that has exited can then
+// make two processes look like each other's parent, and the walk never ended.
+func TestParentWalkEnds(t *testing.T) {
+	loop := map[int]Proc{100: {PID: 100, PPID: 90, Name: "lurewall-client", Start: 5e6}, 90: {PID: 90, PPID: 80, Name: "test", Start: 4e6},
+		80: {PID: 80, PPID: 70, Name: "runner", Start: 1e6}, 70: {PID: 70, PPID: 100, Name: "reg.exe"},
+		60: {PID: 60, PPID: 61, Name: "a"}, 61: {PID: 61, PPID: 60, Name: "b"}}
+	done := make(chan string, 1)
+	go func() {
+		ownLine(100, loop)
+		_, chain, _ := findActor(60, 100, loop)
+		if len(chain) > 2 {
+			done <- "a program was listed twice in the chain"
+		}
+		done <- ""
+	}()
+	select {
+	case problem := <-done:
+		if problem != "" {
+			t.Error(problem)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the walk never ended")
 	}
 }

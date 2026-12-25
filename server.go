@@ -146,6 +146,7 @@ func (a *App) serve(ln net.Listener) {
 
 func (a *App) fromHelper(t, pid, ppid, exe, path, msg, ts string) {
 	num := func(s string) int { n, _ := strconv.ParseInt(s, 0, 64); return int(n) }
+	at, _ := strconv.ParseInt(ts, 10, 64)
 	switch t {
 	case "alive":
 		a.helperSeen.Store(now())
@@ -159,11 +160,10 @@ func (a *App) fromHelper(t, pid, ppid, exe, path, msg, ts string) {
 		}
 		a.helperErr.Store(msg)
 	case "proc":
-		a.procs.add(Proc{PID: num(pid), PPID: num(ppid), Name: exe[strings.LastIndex(exe, `\`)+1:], Path: exe})
+		a.procs.add(Proc{PID: num(pid), PPID: num(ppid), Name: exe[strings.LastIndex(exe, `\`)+1:], Path: exe, Start: at})
 	case "read":
 		if d := a.decoys.byPath(path); d != nil && num(pid) != os.Getpid() {
-			at, err := strconv.ParseInt(ts, 10, 64)
-			if err != nil {
+			if at == 0 {
 				at = now()
 			}
 			// Reading one file sets off several records.

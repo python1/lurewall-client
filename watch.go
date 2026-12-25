@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -464,6 +465,41 @@ func (a *App) connections(in *Incident, pid int, who string, list []string) {
 		}
 		a.signal(in, "new_connection", fmt.Sprintf("%s then connected out to %s", who, r))
 		return
+	}
+}
+
+// ---- noticing when this client itself is stuck
+
+func (a *App) hangFile() string { return filepath.Join(a.dir, "hang.txt") }
+
+// watchForHang writes down what every part of the client is doing if it stops
+// making progress. A stuck client sees nothing, and this says where it stuck.
+func (a *App) watchForHang(limit time.Duration) {
+	for {
+		alive := make(chan struct{})
+		go func() {
+			a.mu.Lock()
+			a.mu.Unlock()
+			a.procs.mu.Lock()
+			a.procs.mu.Unlock()
+			close(alive)
+		}()
+		select {
+		case <-a.quit:
+			return
+		case <-alive:
+		case <-time.After(limit):
+			b := make([]byte, 1<<20)
+			b = b[:runtime.Stack(b, true)]
+			_ = os.WriteFile(a.hangFile(), append([]byte(time.Now().UTC().Format(time.RFC3339)+" no progress for "+limit.String()+"\n\n"), b...), 0o600)
+			fmt.Fprintln(os.Stderr, "this client is stuck; see", a.hangFile())
+			<-alive
+		}
+		select {
+		case <-a.quit:
+			return
+		case <-time.After(limit / 5):
+		}
 	}
 }
 

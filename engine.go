@@ -157,7 +157,7 @@ func (a *App) decoyRead(d *Decoy, pids []int, via string, at int64) {
 	handled := false
 	for _, pid := range pids {
 		p, ok := table[pid]
-		if !ok {
+		if !ok || p.Start > at+1500 { // it started after the read: a reused ID
 			continue
 		}
 		handled = true
@@ -352,6 +352,10 @@ func (a *App) pause(in *Incident) {
 			break
 		}
 		in.paused = before
+		if err := a.write("pausing", in, map[string]any{"processes": inLog(batch)}); err != nil {
+			failed = append(failed, fmt.Sprintf("the signed log could not be written (%v)", err))
+			break
+		}
 		for _, p := range batch {
 			if err := suspend(p.PID); err == nil {
 				in.paused = append(in.paused, p)
@@ -379,7 +383,16 @@ func (a *App) pause(in *Incident) {
 		in.step("action", "Paused %s", plural(in.Held, "process", "processes"))
 		go notifyUrgent(in.Name+" is paused", "It read a decoy and then showed a second sign. Open Lurewall Client to decide.")
 	}
-	a.noteLogErr(a.write("pause_result", in, map[string]any{"status": in.Status, "held": in.Held, "failed": failed}))
+	a.noteLogErr(a.write("pause_result", in, map[string]any{"status": in.Status, "held": in.Held, "failed": failed, "paused": inLog(in.paused)}))
+}
+
+// inLog lists processes for the signed log: which ones, exactly.
+func inLog(list []Proc) []any {
+	out := []any{}
+	for _, p := range list {
+		out = append(out, map[string]any{"pid": p.PID, "name": displayName(p), "start": p.Start})
+	}
+	return out
 }
 
 func plural(n int, one, many string) string {

@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-func readersOf(path string) []int {
+func listReaders(path string) []int {
 	out, _ := exec.Command(tool("lsof"), "-w", "-n", "-P", "-Fp", "--", path).Output()
 	var pids []int
 	for _, l := range strings.Split(string(out), "\n") {

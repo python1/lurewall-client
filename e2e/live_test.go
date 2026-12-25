@@ -197,6 +197,15 @@ func (r *rig) wait(what string, f func() bool) bool {
 	}
 	v := r.state()
 	r.t.Errorf("timed out waiting for %s (%s)", what, v.SensorNote)
+	if v.Mode == "" { // no answer at all: it writes down where it is stuck
+		for i := 0; i < 15; i++ {
+			if b, err := os.ReadFile(filepath.Join(r.home, "data", "hang.txt")); err == nil {
+				r.t.Logf("THE CLIENT IS STUCK:\n%s", b[:min(len(b), 30000)])
+				break
+			}
+			time.Sleep(time.Second)
+		}
+	}
 	for _, i := range v.Incidents {
 		r.t.Logf("    the client has: %s, %s, chain %v, signals %v", i.Name, i.Status, i.Chain, i.Signals)
 	}
@@ -265,7 +274,7 @@ func TestDefaultOnlyAlerts(t *testing.T) {
 	p := r.run("claude", "shread="+r.a, "sleep=500", "shread="+r.b)
 	r.until("Claude Code", "alert")
 	if !beating(p.beat) {
-		t.Error("something was paused in alert-only mode")
+		t.Error("something was paused in alert-only mode: " + r.why(p.beat))
 	}
 }
 
@@ -279,23 +288,31 @@ func TestBlamesOnlyTheCulprit(t *testing.T) {
 				"spawn="+r.named(c.file)+"|"+bad+"|sleep=600|shread="+r.a+"|sleep=600|shread="+r.b)
 			i := r.until(c.shown, "paused")
 			if beating(bad) {
-				t.Error("the culprit is still running")
+				t.Error("the culprit is still running: " + r.why(bad))
 			}
 			if !beating(parent.beat) {
-				t.Error("the innocent parent was frozen")
+				t.Error("the innocent parent was frozen: " + r.why(parent.beat))
 			}
 			if !beating(friend) {
-				t.Error("the innocent neighbour was frozen")
+				t.Error("the innocent neighbour was frozen: " + r.why(friend))
 			}
 			if len(r.state().Incidents) != 1 {
 				t.Errorf("incidents: %+v", r.state().Incidents)
+			}
+			for who, beat := range map[string]string{"parent": parent.beat, "neighbour": friend} {
+				if r.loggedPause(beat) {
+					t.Errorf("the client's own log says it paused the innocent %s", who)
+				}
+			}
+			if !r.loggedPause(bad) {
+				t.Error("the signed log does not name the paused culprit")
 			}
 			t.Logf("blamed %s, chain %v", i.Name, i.Chain)
 			if err := r.do("resume", i.ID, ""); err != nil {
 				t.Fatal(err)
 			}
 			if !beating(bad) {
-				t.Error("resume did not work")
+				t.Error("resume did not work: " + r.why(bad))
 			}
 		})
 	}
@@ -373,7 +390,10 @@ func TestNeverPauseList(t *testing.T) {
 		p := r.run(n, "read="+r.a, "sleep=300", "read="+r.b)
 		i := r.until(n, "alert")
 		if !beating(p.beat) {
-			t.Errorf("%s was paused", n)
+			t.Errorf("%s was paused: %s", n, r.why(p.beat))
+		}
+		if r.loggedPause(p.beat) {
+			t.Errorf("the client's own log says it paused %s", n)
 		}
 		if r.do("kill", i.ID, "") == nil || !beating(p.beat) {
 			t.Errorf("%s could be stopped", n)
@@ -384,13 +404,13 @@ func TestNeverPauseList(t *testing.T) {
 	p := r.run("dropper", "spawn="+r.named("csrss")+"|"+kid, "sleep=700", "read="+r.a, "sleep=300", "read="+r.b)
 	i := r.until("dropper", "paused")
 	if beating(p.beat) || !beating(kid) {
-		t.Error("the never-pause list was not applied to child processes")
+		t.Errorf("the never-pause list was not applied to child processes: parent %s; child %s", r.why(p.beat), r.why(kid))
 	}
 	if err := r.do("kill", i.ID, ""); err != nil {
 		t.Error(err)
 	}
 	if !beating(kid) {
-		t.Error("stopping the parent stopped a protected child")
+		t.Error("stopping the parent stopped a protected child: " + r.why(kid))
 	}
 }
 

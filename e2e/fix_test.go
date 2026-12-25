@@ -29,12 +29,31 @@ func (r *rig) decoy(file string) (d decoy) {
 	return
 }
 
-// logged counts signed log entries of one type.
-func (r *rig) logged(typ string) (n int) {
+type event struct {
+	Type   string
+	Detail struct{ Processes, Paused []pausedProc }
+}
+type pausedProc struct {
+	PID   int
+	Name  string
+	Start int64
+}
+
+func (r *rig) events() (out []event) {
 	b, _ := os.ReadFile(filepath.Join(r.home, "data", "events.jsonl"))
 	for _, l := range bytes.Split(b, []byte("\n")) {
-		var e struct{ Type string }
-		if json.Unmarshal(l, &e) == nil && e.Type == typ {
+		var e event
+		if json.Unmarshal(l, &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return
+}
+
+// logged counts signed log entries of one type.
+func (r *rig) logged(typ string) (n int) {
+	for _, e := range r.events() {
+		if e.Type == typ {
 			n++
 		}
 	}
@@ -352,4 +371,23 @@ func TestRepeatedOrdinaryReads(t *testing.T) {
 	r.until("patient", "watching")
 	r.run("copy", "read="+r.a, "read="+r.b) // and so is a copy that goes further
 	r.until("copy", "alert")
+}
+
+func TestPausedProcessesAreLogged(t *testing.T) {
+	r := start(t, "protect")
+	p := r.run("frozen", "read="+r.a, "read="+r.b)
+	r.until("frozen", "paused")
+	want := map[string]bool{"pausing": false, "pause_result": false}
+	for _, e := range r.events() {
+		for _, q := range append(e.Detail.Processes, e.Detail.Paused...) {
+			if q.PID == p.cmd.Process.Pid && strings.HasPrefix(q.Name, "frozen") && time.Since(time.UnixMilli(q.Start)).Abs() < time.Minute {
+				want[e.Type] = true
+			}
+		}
+	}
+	for typ, ok := range want {
+		if !ok {
+			t.Errorf("%s does not name the process with its ID and start time", typ)
+		}
+	}
 }
