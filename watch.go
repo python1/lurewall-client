@@ -17,6 +17,7 @@ const (
 	netWatchFor   = time.Hour
 	clusterWindow = 5 * time.Minute
 	repeatWindow  = time.Minute
+	sameProgram   = 5 // incidents a minute for one program and one decoy
 )
 
 // ---- decoys that go missing
@@ -99,9 +100,41 @@ func (a *App) removeProject(id string) error {
 // ---- reads nobody can be named for
 
 type repeat struct {
-	in    *Incident
-	from  time.Time
-	extra int
+	in          *Incident // where further reads are counted
+	decoy       string
+	from        time.Time
+	seen, extra int
+}
+
+// crowd counts reads of one kind within a minute. Once there are more than
+// limit it returns true, and the read is only added to the last incident.
+func (a *App) crowd(key, decoy string, limit int, in *Incident, at time.Time) bool {
+	r := a.repeats[key]
+	if r != nil && at.Sub(r.from) >= repeatWindow {
+		a.flushLocked(key)
+		r = nil
+	}
+	if r == nil {
+		r = &repeat{decoy: decoy, from: at}
+		if a.repeats == nil {
+			a.repeats = map[string]*repeat{}
+		}
+		a.repeats[key] = r
+	}
+	if r.seen++; r.seen <= limit {
+		r.in = in
+		return false
+	}
+	r.extra++
+	text := Step{now(), "repeat", fmt.Sprintf("Read %s more within a minute", plural(r.extra, "time", "times"))}
+	for i, s := range r.in.Steps {
+		if s.Kind == "repeat" {
+			r.in.Steps[i] = text
+			return true
+		}
+	}
+	r.in.Steps = append(r.in.Steps, text)
+	return true
 }
 
 // unattributed opens one incident per decoy per minute, however many reads
@@ -110,25 +143,27 @@ func (a *App) unattributed(d *Decoy, at time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	d.Hits++
-	if r := a.repeats[d.Path]; r != nil && at.Sub(r.from) < repeatWindow {
-		r.extra++
-		if r.extra == 1 {
-			r.in.step("info", "")
-		}
-		r.in.Steps[len(r.in.Steps)-1] = Step{now(), "info", fmt.Sprintf("Read %s more within a minute", plural(r.extra, "time", "times"))}
+	in := &Incident{ID: randFrom(alnum, 8), Status: "unknown", Name: "Unknown program", Opened: now()}
+	if a.crowd("?"+d.Path, d.Path, 1, in, at) {
 		return
 	}
-	in := &Incident{ID: randFrom(alnum, 8), Status: "unknown", Name: "Unknown program", Opened: now()}
 	in.step("decoy", "Something read the decoy %s but closed before it could be identified.", d.Path)
 	a.addIncident(in)
-	a.flushLocked(d.Path)
-	if a.repeats == nil {
-		a.repeats = map[string]*repeat{}
-	}
-	a.repeats[d.Path] = &repeat{in: in, from: at}
 	a.noteLogErr(a.log.Append("decoy_read_unattributed", "", map[string]any{"decoy": d.Path, "kind": d.Kind, "incident": in.ID}))
 	go notify("A decoy was read", "The program closed before it could be identified.")
 	a.cluster("unknown "+in.ID, in.Name, d.Path, at)
+}
+
+// speakUp shows and logs an incident that was only being counted. It was
+// watched all along, so a program can't hide in a crowd of its own copies.
+func (a *App) speakUp(in *Incident) {
+	if !in.quiet {
+		return
+	}
+	in.quiet = false
+	for _, d := range keys(in.decoys) {
+		a.noteLogErr(a.write("decoy_read", in, map[string]any{"decoy": d, "via": "counted earlier", "exe": in.Actor.Path, "chain": in.Chain}))
+	}
 }
 
 func (a *App) flushRepeats(at time.Time) {
@@ -141,12 +176,12 @@ func (a *App) flushRepeats(at time.Time) {
 	}
 }
 
-func (a *App) flushLocked(path string) {
-	if r := a.repeats[path]; r != nil {
+func (a *App) flushLocked(key string) {
+	if r := a.repeats[key]; r != nil {
 		if r.extra > 0 {
-			a.noteLogErr(a.log.Append("decoy_read_repeats", "", map[string]any{"decoy": path, "incident": r.in.ID, "count": r.extra}))
+			a.noteLogErr(a.log.Append("decoy_read_repeats", "", map[string]any{"decoy": r.decoy, "incident": r.in.ID, "count": r.extra}))
 		}
-		delete(a.repeats, path)
+		delete(a.repeats, key)
 	}
 }
 
@@ -343,6 +378,9 @@ func (a *App) netTick(at time.Time) time.Duration {
 		}
 		if at.Sub(in.netFrom) >= netWatchFor {
 			in.netDone = true
+			if in.quiet {
+				continue
+			}
 			in.step("info", "The one-hour network watch has ended. New connections it makes are no longer checked. Another decoy still counts.")
 			a.noteLogErr(a.write("network_watch_ended", in, map[string]any{}))
 			continue

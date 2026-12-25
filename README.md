@@ -104,8 +104,10 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
 - Repeated reads nobody can be named for are counted together, one incident a
   minute for each decoy. Notifications are limited too, and say how many were
   held back.
-- On Windows, logging off may end the client without letting paused programs go.
-  They are shown again the next time it starts.
+- After five incidents in a minute for one program and one decoy, further copies
+  of it are watched but only counted, unless one shows a second sign.
+- On Windows, paused programs are let go at sign-out and shutdown. This is tested
+  by sending the client the messages Windows sends, not with a real sign-out.
 - It catches programs that go looking. A thief that goes straight to your real
   keys touches no decoy and is not seen.
 - Malware running as you can kill the client, read its list of decoys, or rewrite

@@ -142,6 +142,7 @@ type info struct {
 type decoy struct {
 	ID, Path, Problem string
 	Armed             bool
+	Hits              int
 }
 type view struct {
 	Mode       string
@@ -194,7 +195,11 @@ func (r *rig) wait(what string, f func() bool) bool {
 			return true
 		}
 	}
-	r.t.Errorf("timed out waiting for %s (%s)", what, r.state().SensorNote)
+	v := r.state()
+	r.t.Errorf("timed out waiting for %s (%s)", what, v.SensorNote)
+	for _, i := range v.Incidents {
+		r.t.Logf("    the client has: %s, %s, chain %v, signals %v", i.Name, i.Status, i.Chain, i.Signals)
+	}
 	return false
 }
 

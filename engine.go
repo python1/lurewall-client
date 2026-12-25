@@ -54,6 +54,7 @@ type Incident struct {
 	baseline map[string]bool
 	paused   []Proc
 	exempt   bool
+	quiet    bool // one of many copies: watched, but counted instead of shown
 
 	readAt  int64 // when the first decoy was read
 	netFrom time.Time
@@ -238,12 +239,17 @@ func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string, at int64)
 		return // the same decoy twice is still one decoy
 	}
 	d.Hits++
-	in.decoys[d.Path] = true
 	if fresh {
 		a.addIncident(in)
+		in.quiet = !in.exempt && !in.Test && a.crowd(in.Name+"\x00"+d.Path, d.Path, sameProgram, in, time.Now())
+	} else {
+		a.speakUp(in)
 	}
+	in.decoys[d.Path] = true
 	in.step("decoy", "Read the decoy %s (%s)", tilde(d.Path, a.home), d.Kind)
-	a.noteLogErr(a.write("decoy_read", in, map[string]any{"decoy": d.Path, "kind": d.Kind, "via": via, "exe": in.Actor.Path, "chain": in.Chain}))
+	if !in.quiet {
+		a.noteLogErr(a.write("decoy_read", in, map[string]any{"decoy": d.Path, "kind": d.Kind, "via": via, "exe": in.Actor.Path, "chain": in.Chain}))
+	}
 	if in.Status == "ended" { // it was quick, but its reads still add up
 		in.Status = "watching"
 	}
@@ -258,6 +264,9 @@ func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string, at int64)
 		}
 		in.readAt, in.netFrom, in.netNext = at, time.Now(), time.Now()
 		defer a.kickNetwork() // look at once, not at the next turn
+		if in.quiet {
+			return
+		}
 		go notify(in.Name+" read a decoy", "Watching for a second sign. Nothing has been stopped.")
 	}
 	if len(in.decoys) >= 2 {
@@ -278,6 +287,7 @@ func (a *App) signal(in *Incident, kind, text string) {
 	if in.signals[kind] {
 		return
 	}
+	a.speakUp(in)
 	in.signals[kind] = true
 	in.Signals = append(in.Signals, kind)
 	in.step("signal", "%s", text)

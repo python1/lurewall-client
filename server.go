@@ -205,7 +205,9 @@ func (a *App) view() map[string]any {
 	}
 	inc := []Incident{}
 	for i := len(a.incidents) - 1; i >= 0; i-- {
-		inc = append(inc, *a.incidents[i])
+		if !a.incidents[i].quiet {
+			inc = append(inc, *a.incidents[i])
+		}
 	}
 	b, _ := json.Marshal(inc) // copy while locked
 	return map[string]any{"mode": a.cfg.Mode, "sensor": st, "sensorNote": note, "decoys": ds, "incidents": json.RawMessage(b),

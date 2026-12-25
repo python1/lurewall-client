@@ -223,6 +223,15 @@ func run() error {
 	}
 	a.noteLogErr(a.log.Append("client_started", "", map[string]any{"version": version, "mode": a.cfg.Mode, "decoys": planted}))
 	a.restorePaused()
+	done := make(chan struct{})
+	watchSession(func() { // Windows is signing out; it allows about five seconds
+		a.releaseAll()
+		a.stop()
+		select {
+		case <-done:
+		case <-time.After(4 * time.Second):
+		}
+	})
 	go a.serve(ln)
 	go a.checkDecoys()
 	go a.watchNetwork()
@@ -254,6 +263,7 @@ func run() error {
 	a.log.Close()
 	_ = os.Remove(stateFile)
 	stopGuard()
+	close(done)
 	return nil
 }
 

@@ -28,7 +28,12 @@ jobs:
       - name: Unit tests with the race detector
         if: runner.os != 'Windows'
         run: go test -race .
+      # Runs whatever happened above, so a failed run still says why.
+      - name: "macOS: who does the system say has a pipe open?"
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: go test -count=1 -v -run '^TestDiagnosePipeReaders$' .
       - name: Live attacks
+        if: ${{ !cancelled() }}
         env:
           LWC_DISPOSABLE: "yes"
         run: go test -count=1 -timeout 17m -tags live -v ./e2e

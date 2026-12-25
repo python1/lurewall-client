@@ -159,6 +159,8 @@ func (d *Decoy) takeAside(fd int) (aside, problem string) {
 	return aside, d.checkLocked()
 }
 
+func watchSession(func()) {} // the system sends a signal instead
+
 // Absolute paths, so a poisoned PATH can't swap the tools we rely on.
 func tool(name string) string {
 	for _, d := range []string{"/usr/sbin/", "/usr/bin/", "/bin/", "/sbin/"} {

@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/binary"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 	"unsafe"
@@ -19,13 +20,19 @@ func readersOf(path string) []int {
 	if syscall.Lstat(path, &st) != nil {
 		return nil
 	}
-	// The reader was woken a moment ago and may still be on its way out of
-	// open(), when its new file is not listed yet.
+	// The readers were woken a moment ago and may still be on their way out of
+	// open(), when their new file is not listed yet. Nobody else can join them
+	// now, so stop once two looks in a row agree. With nobody there, give up
+	// after about 90 ms: it opened the pipe and left at once.
+	var last []int
 	for wait := 3 * time.Millisecond; ; wait *= 2 {
 		time.Sleep(wait)
-		if pids := pipeReaders(st.Ino); len(pids) > 0 || wait > 40*time.Millisecond {
+		pids := pipeReaders(st.Ino)
+		slices.Sort(pids)
+		if len(pids) > 0 && slices.Equal(pids, last) || wait > 40*time.Millisecond {
 			return pids
 		}
+		last = pids
 	}
 }
 

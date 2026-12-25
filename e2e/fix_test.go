@@ -165,7 +165,7 @@ func TestFixPausedSurvivesACrash(t *testing.T) {
 
 func TestFixShutdownReleasesPaused(t *testing.T) {
 	if win {
-		t.Skip("Windows has no stop signal to send from here")
+		t.Skip("Windows has no stop signal; TestSignOutReleasesPaused covers it there")
 	}
 	r := start(t, "protect")
 	p := r.run("frozen", "read="+r.a, "read="+r.b)
@@ -211,7 +211,7 @@ func TestFixFakeInstallFolder(t *testing.T) {
 // 7
 func TestFixRepeatedReadsAreLimited(t *testing.T) {
 	if win {
-		t.Skip("a read that closes at once is still identified on Windows")
+		t.Skip("this trick needs a pipe; TestRepeatedOrdinaryReads covers Windows")
 	}
 	r := start(t, "")
 	p := r.run("hammer", "peek="+r.a+"|60", "exit")
@@ -317,4 +317,39 @@ func TestTwoReadersAtOnceBothFinish(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRepeatedOrdinaryReads(t *testing.T) {
+	r := start(t, "")
+	count := func(name string) (n int) {
+		for _, i := range r.state().Incidents {
+			if i.Name == name || i.Name == name+".exe" {
+				n++
+			}
+		}
+		return
+	}
+	if win { // elsewhere each read is made to wait, so this would take minutes
+		r.run("looper", "again="+r.a+"|300")
+		r.until("looper", "watching")
+		time.Sleep(3 * time.Second)
+		if n, l := count("looper"), r.logged("decoy_read"); n != 1 || l != 1 {
+			t.Errorf("300 reads by one program: %d incidents, %d log entries", n, l)
+		}
+	}
+	const copies = 20
+	hits, logged := r.decoy(r.a).Hits, r.logged("decoy_read")
+	for i := 0; i < copies; i++ {
+		r.run("copy", "read="+r.a)
+	}
+	r.wait("every copy to be handled", func() bool { return r.decoy(r.a).Hits >= hits+copies })
+	n, l := count("copy"), r.logged("decoy_read")-logged
+	t.Logf("%d copies of one program: %d incidents, %d log entries", copies, n, l)
+	if n != 5 || l != 5 {
+		t.Error("repeated runs were not limited to five")
+	}
+	r.run("patient", "read="+r.a) // another program is still noticed
+	r.until("patient", "watching")
+	r.run("copy", "read="+r.a, "read="+r.b) // and so is a copy that goes further
+	r.until("copy", "alert")
 }
