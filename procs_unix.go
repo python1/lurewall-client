@@ -43,6 +43,9 @@ func parsePS(out string) map[int]Proc {
 		if t, err := time.ParseInLocation("Jan 2 15:04:05 2006", strings.Join(f[3:7], " "), time.Local); err == nil {
 			p.Start = t.UnixMilli()
 		}
+		if x := exePath(pid); x != "" {
+			p.Path = x
+		}
 		m[pid] = p
 	}
 	return m
@@ -80,6 +83,13 @@ func remotes(pids []int) map[int][]string {
 	}
 	return m
 }
+
+// The reader is held while we look, so what is open now is the baseline.
+func netBefore(pids []int, _ int64) map[int][]string { return remotes(pids) }
+
+func netHistory([]int, int64) map[int][]string { return nil }
+
+func sampleNetwork(<-chan struct{}) {}
 
 func detach(c *exec.Cmd) *exec.Cmd {
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

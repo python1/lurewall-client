@@ -44,11 +44,14 @@ type codes struct {
 	m  map[string]time.Time
 }
 
-func (c *codes) issue() string {
+func (c *codes) issue(good time.Duration) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	k := randFrom(alnum, 32)
-	c.m[k] = time.Now().Add(time.Minute)
+	if c.m == nil {
+		c.m = map[string]time.Time{}
+	}
+	c.m[k] = time.Now().Add(good)
 	return k
 }
 
@@ -61,7 +64,6 @@ func (c *codes) redeem(k string) bool {
 }
 
 func (a *App) serve(ln net.Listener) {
-	oneTime := &codes{m: map[string]time.Time{}}
 	host := fmt.Sprintf("127.0.0.1:%d", a.port)
 	reply := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -90,13 +92,15 @@ func (a *App) serve(ln net.Listener) {
 	})
 	mux.HandleFunc("POST /session", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 100))
-		if !oneTime.redeem(string(b)) {
+		if !a.codes.redeem(string(b)) {
 			w.WriteHeader(403)
 			return
 		}
 		reply(w, map[string]string{"token": a.token})
 	})
-	api("POST /api/code", func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]string{"code": oneTime.issue()}) })
+	api("POST /api/code", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]string{"code": a.codes.issue(time.Minute)})
+	})
 	api("GET /api/state", func(w http.ResponseWriter, r *http.Request) { reply(w, a.view()) })
 	api("GET /api/verify", func(w http.ResponseWriter, r *http.Request) { reply(w, a.log.Verify()) })
 	api("POST /api/act", func(w http.ResponseWriter, r *http.Request) {
@@ -119,12 +123,12 @@ func (a *App) serve(ln net.Listener) {
 		reply(w, paths)
 	})
 	api("POST /api/helper", func(w http.ResponseWriter, r *http.Request) {
-		var m struct{ T, PID, PPID, Exe, Path, Msg string }
+		var m struct{ T, PID, PPID, Exe, Path, Msg, TS string }
 		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
 			fail(w, err)
 			return
 		}
-		a.fromHelper(m.T, m.PID, m.PPID, m.Exe, m.Path, m.Msg)
+		a.fromHelper(m.T, m.PID, m.PPID, m.Exe, m.Path, m.Msg, m.TS)
 		reply(w, true)
 	})
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -140,14 +144,14 @@ func (a *App) serve(ln net.Listener) {
 	_ = srv.Serve(ln)
 }
 
-func (a *App) fromHelper(t, pid, ppid, exe, path, msg string) {
+func (a *App) fromHelper(t, pid, ppid, exe, path, msg, ts string) {
 	num := func(s string) int { n, _ := strconv.ParseInt(s, 0, 64); return int(n) }
 	switch t {
 	case "alive":
 		a.helperSeen.Store(now())
 	case "armed":
 		if d := a.decoys.byPath(path); d != nil {
-			d.Armed = true
+			d.setArmed(true)
 		}
 	case "error":
 		if path != "" {
@@ -158,9 +162,26 @@ func (a *App) fromHelper(t, pid, ppid, exe, path, msg string) {
 		a.procs.add(Proc{PID: num(pid), PPID: num(ppid), Name: exe[strings.LastIndex(exe, `\`)+1:], Path: exe})
 	case "read":
 		if d := a.decoys.byPath(path); d != nil && num(pid) != os.Getpid() {
-			a.decoyRead(d, []int{num(pid)}, "windows audit")
+			at, err := strconv.ParseInt(ts, 10, 64)
+			if err != nil {
+				at = now()
+			}
+			// Reading one file sets off several records.
+			if k := pid + " " + d.ID; a.newRead(k, at) {
+				a.decoyRead(d, []int{num(pid)}, "windows audit", at)
+			}
 		}
 	}
+}
+
+func (a *App) newRead(k string, at int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if k == a.lastRead && at >= a.lastReadAt && at-a.lastReadAt <= 2000 {
+		return false
+	}
+	a.lastRead, a.lastReadAt = k, at
+	return true
 }
 
 func (a *App) view() map[string]any {
@@ -175,10 +196,12 @@ func (a *App) view() map[string]any {
 		Armed   bool   `json:"armed"`
 		Project bool   `json:"project"`
 		Hits    int    `json:"hits"`
+		Problem string `json:"problem"`
 	}
 	ds := []dv{}
 	for _, d := range a.decoys.all() {
-		ds = append(ds, dv{d.ID, d.Kind, tilde(d.Path, a.home), d.Armed && st == "ok", d.Project, d.Hits})
+		armed, lost := d.status()
+		ds = append(ds, dv{d.ID, d.Kind, tilde(d.Path, a.home), armed && st == "ok", d.Project, d.Hits, lost})
 	}
 	inc := []Incident{}
 	for i := len(a.incidents) - 1; i >= 0; i-- {
@@ -219,6 +242,10 @@ func (a *App) command(do, id, value string) error {
 		return nil
 	case "project":
 		return a.addProject(value)
+	case "unproject":
+		return a.removeProject(id)
+	case "putback":
+		return a.putBack(id)
 	case "autostart":
 		return setAutostart(value == "on")
 	case "deepwatch":
@@ -255,7 +282,7 @@ func (a *App) addProject(dir string) error {
 	if err != nil {
 		return err
 	}
-	watchDecoy(a.decoys, d, a.onPipe)
+	watchDecoy(a.decoys, d, a.onPipe, a.decoyLost)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cfg.Projects = append(a.cfg.Projects, dir)
@@ -263,7 +290,7 @@ func (a *App) addProject(dir string) error {
 	return a.saveConfig()
 }
 
-func (a *App) onPipe(d *Decoy, pids []int) { a.decoyRead(d, pids, "pipe") }
+func (a *App) onPipe(d *Decoy, pids []int) { a.decoyRead(d, pids, "pipe", now()) }
 
 // runTest starts a harmless copy of this program that reads two decoys. It
 // goes through the real sensor, rule and pause: nothing is faked.

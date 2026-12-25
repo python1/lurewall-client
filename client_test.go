@@ -171,8 +171,7 @@ func TestPauseIsOptInAndLocked(t *testing.T) {
 	if in.Status != "alert" {
 		t.Errorf("status %s", in.Status)
 	}
-	pauseProven["linux"], pauseProven["darwin"], pauseProven["windows"] = false, false, false
-	defer func() { pauseProven["linux"] = true }()
+	t.Setenv("LWC_PAUSE_TEST", "")
 	if a.command("mode", "", "protect") == nil {
 		t.Error("pausing was unlocked on an unproven system")
 	}

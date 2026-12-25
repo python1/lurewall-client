@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -96,10 +98,75 @@ func kill(pid int) error {
 }
 
 func remotes(pids []int) map[int][]string {
-	want, m := map[uint32]bool{}, map[int][]string{}
+	return pick(allRemotes(), pids)
+}
+
+func pick(all map[int][]string, pids []int) map[int][]string {
+	m := map[int][]string{}
 	for _, p := range pids {
-		want[uint32(p)] = true
+		if len(all[p]) > 0 {
+			m[p] = all[p]
+		}
 	}
+	return m
+}
+
+// Windows tells us about a read late, so keep a few seconds of history: what
+// was connected before the read, and what has come and gone since.
+type netSnap struct {
+	ts  int64
+	all map[int][]string
+}
+
+var netLog struct {
+	mu    sync.Mutex
+	snaps []netSnap
+}
+
+func sampleNetwork(quit <-chan struct{}) {
+	for {
+		s := netSnap{now(), allRemotes()}
+		netLog.mu.Lock()
+		netLog.snaps = append(netLog.snaps, s)
+		if n := len(netLog.snaps); n > 150 {
+			netLog.snaps = append([]netSnap(nil), netLog.snaps[n-150:]...)
+		}
+		netLog.mu.Unlock()
+		select {
+		case <-quit:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func netBefore(pids []int, ts int64) map[int][]string {
+	netLog.mu.Lock()
+	defer netLog.mu.Unlock()
+	for i := len(netLog.snaps) - 1; i >= 0; i-- {
+		if s := netLog.snaps[i]; s.ts <= ts {
+			return pick(s.all, pids)
+		}
+	}
+	return remotes(pids)
+}
+
+func netHistory(pids []int, since int64) map[int][]string {
+	netLog.mu.Lock()
+	defer netLog.mu.Unlock()
+	m := map[int][]string{}
+	for _, s := range netLog.snaps {
+		if s.ts > since {
+			for p, r := range pick(s.all, pids) {
+				m[p] = append(m[p], r...)
+			}
+		}
+	}
+	return m
+}
+
+func allRemotes() map[int][]string {
+	m := map[int][]string{}
 	for _, t := range []struct{ family, row, addr, port, pid, state, alen int }{
 		{2, 24, 12, 16, 20, 0, 4},      // MIB_TCPROW_OWNER_PID
 		{23, 56, 24, 44, 52, 48, 16}} { // MIB_TCP6ROW_OWNER_PID
@@ -111,7 +178,7 @@ func remotes(pids []int) map[int][]string {
 		for i := 0; i < n && 4+(i+1)*t.row <= len(b); i++ {
 			r := b[4+i*t.row:]
 			pid, st := binary.LittleEndian.Uint32(r[t.pid:]), binary.LittleEndian.Uint32(r[t.state:])
-			if !want[pid] || st < 3 { // closed or listening
+			if st < 3 { // closed or listening
 				continue
 			}
 			ip := net.IP(append([]byte(nil), r[t.addr:t.addr+t.alen]...))

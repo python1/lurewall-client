@@ -4,4 +4,4 @@
 
 package main
 
-func helperMain(string, string) error { return nil }
+func helperMain(string, string, string) error { return nil }

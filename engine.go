@@ -14,10 +14,11 @@ import (
 	"time"
 )
 
-// pauseProven lists the systems where pausing has passed the live attack tests
-// in e2e/. Everywhere else it is locked off, whatever the settings say. Add a
-// system here only together with the test run that earned it.
-var pauseProven = map[string]bool{"linux": true}
+// pauseProven lists the systems where pausing may be switched on. Everywhere
+// else it is locked off, whatever the settings say. Linux is only a test
+// platform, so it stays off. Add a system here only together with the live test
+// run that earned it.
+var pauseProven = map[string]bool{"linux": false, "darwin": false, "windows": false}
 
 // LWC_PAUSE_TEST exists so those tests can run in a disposable machine.
 func pauseAllowed() bool { return pauseProven[runtime.GOOS] || os.Getenv("LWC_PAUSE_TEST") == "1" }
@@ -53,6 +54,12 @@ type Incident struct {
 	baseline map[string]bool
 	paused   []Proc
 	exempt   bool
+
+	readAt  int64 // when the first decoy was read
+	netFrom time.Time
+	netNext time.Time
+	netDone bool
+	listed  int
 }
 
 type App struct {
@@ -72,8 +79,19 @@ type App struct {
 	quit      chan struct{}
 	quitOnce  sync.Once
 
+	stopping   bool // shutting down: nothing may be paused any more
+	kick       chan struct{}
+	codes      codes
+	repeats    map[string]*repeat
+	visits     []visit
+	combined   *Incident
+	combinedAt time.Time
+	ignored    map[string]time.Time
+
 	helperSeen atomic.Int64
 	helperErr  atomic.Value
+	lastRead   string // both guarded by mu
+	lastReadAt int64
 }
 
 type Trust struct {
@@ -109,12 +127,7 @@ func systemReader(p string) bool {
 				return true
 			}
 		}
-		for _, v := range []string{"ProgramFiles", "ProgramData"} {
-			if d := strings.ToLower(os.Getenv(v)); d != "" && strings.HasPrefix(l, d+`\microsoft\windows defender\`) || d != "" && strings.HasPrefix(l, d+`\windows defender\`) {
-				return true
-			}
-		}
-		return false
+		return under(p, os.Getenv("ProgramFiles")+`\Windows Defender\`, true) || under(p, os.Getenv("ProgramData")+`\Microsoft\Windows Defender\`, true)
 	}
 	return strings.HasPrefix(p, "/System/Library/Frameworks/CoreServices.framework/") || p == "/usr/libexec/syspolicyd" ||
 		strings.HasPrefix(p, "/System/Library/CoreServices/backupd") || strings.HasPrefix(p, "/Library/Apple/System/Library/CoreServices/XProtect.app/")
@@ -138,8 +151,8 @@ func (in *Incident) step(kind, f string, v ...any) {
 
 // decoyRead handles one read of a decoy. On macOS the reader is still blocked
 // while this runs, so a pause lands before it receives anything.
-func (a *App) decoyRead(d *Decoy, pids []int, via string) {
-	table := a.procs.refresh()
+func (a *App) decoyRead(d *Decoy, pids []int, via string, at int64) {
+	table := a.procs.lookup(pids)
 	handled := false
 	for _, pid := range pids {
 		p, ok := table[pid]
@@ -148,22 +161,29 @@ func (a *App) decoyRead(d *Decoy, pids []int, via string) {
 		}
 		handled = true
 		if systemReader(p.Path) {
-			_ = a.log.Append("system_reader_ignored", fmt.Sprintf("pid:%d %s", pid, displayName(p)), map[string]any{"decoy": d.Path})
+			a.ignoredReader(d, p)
 			continue
 		}
-		a.touch(d, pid, table, via)
+		a.touch(d, pid, table, via, at)
 	}
 	if !handled {
-		a.mu.Lock()
-		d.Hits++
-		in := &Incident{ID: randFrom(alnum, 8), Status: "unknown", Name: "Unknown program", Opened: now()}
-		in.step("decoy", "Something read the decoy %s but closed before it could be identified.", d.Path)
-		a.addIncident(in)
-		err := a.log.Append("decoy_read_unattributed", "", map[string]any{"decoy": d.Path, "kind": d.Kind, "incident": in.ID})
-		a.noteLogErr(err)
-		a.mu.Unlock()
-		notify("A decoy was read", "The program closed before it could be identified.")
+		a.unattributed(d, time.Now())
 	}
+}
+
+// ignoredReader logs a system reader once per decoy every ten minutes.
+func (a *App) ignoredReader(d *Decoy, p Proc) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	k := p.Path + "\x00" + d.Path
+	if time.Since(a.ignored[k]) < 10*time.Minute {
+		return
+	}
+	if a.ignored == nil || len(a.ignored) > 500 {
+		a.ignored = map[string]time.Time{}
+	}
+	a.ignored[k] = time.Now()
+	a.noteLogErr(a.log.Append("system_reader_ignored", fmt.Sprintf("pid:%d %s", p.PID, displayName(p)), map[string]any{"decoy": d.Path}))
 }
 
 func (a *App) addIncident(in *Incident) {
@@ -185,7 +205,7 @@ func (a *App) incidentFor(pid int, table map[int]Proc) (*Incident, bool) {
 		return nil, false
 	}
 	for _, in := range a.incidents {
-		if in.Actor.same(actor) && in.Status != "ended" && in.Status != "killed" {
+		if in.Actor.same(actor) && in.Status != "killed" {
 			return in, false
 		}
 	}
@@ -207,7 +227,7 @@ func (a *App) incidentFor(pid int, table map[int]Proc) (*Incident, bool) {
 	return in, true
 }
 
-func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string) {
+func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string, at int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	in, fresh := a.incidentFor(pid, table)
@@ -224,13 +244,20 @@ func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string) {
 	}
 	in.step("decoy", "Read the decoy %s (%s)", tilde(d.Path, a.home), d.Kind)
 	a.noteLogErr(a.write("decoy_read", in, map[string]any{"decoy": d.Path, "kind": d.Kind, "via": via, "exe": in.Actor.Path, "chain": in.Chain}))
+	if in.Status == "ended" { // it was quick, but its reads still add up
+		in.Status = "watching"
+	}
+	if !in.exempt && !in.Test {
+		a.cluster(fmt.Sprintf("%d/%d", in.Actor.PID, in.Actor.Start), in.Name, d.Path, time.Now())
+	}
 	if fresh && !in.exempt {
-		for _, r := range remotes(descendants(in.Actor.PID, table)) {
+		for _, r := range netBefore(descendants(in.Actor.PID, table), at) {
 			for _, x := range r {
 				in.baseline[x] = true
 			}
 		}
-		go a.watchNetwork(in)
+		in.readAt, in.netFrom, in.netNext = at, time.Now(), time.Now()
+		defer a.kickNetwork() // look at once, not at the next turn
 		go notify(in.Name+" read a decoy", "Watching for a second sign. Nothing has been stopped.")
 	}
 	if len(in.decoys) >= 2 {
@@ -262,7 +289,7 @@ func (a *App) decide(in *Incident) {
 	if in.exempt || in.Status != "watching" || len(in.decoys) == 0 || len(in.signals) == 0 {
 		return
 	}
-	if in.Protected || a.cfg.Mode != "protect" {
+	if in.Protected || a.cfg.Mode != "protect" || a.stopping {
 		why, body := "alert_only", "Alert-only mode: it was reported, not paused."
 		if in.Protected {
 			why, body = "never_pause_list", "It is on the never-pause list, so it was only reported."
@@ -282,7 +309,7 @@ func (a *App) pause(in *Incident) {
 	if err := a.write("pause_intent", in, map[string]any{"signals": in.Signals, "exe": in.Actor.Path}); err != nil {
 		in.step("action", "Not paused: the decision could not be written to the signed log (%v)", err)
 		a.noteLogErr(err)
-		go notify(in.Name+" was NOT paused", "The signed log could not be written.")
+		go notifyUrgent(in.Name+" was NOT paused", "The signed log could not be written.")
 		return
 	}
 	var failed []string
@@ -293,24 +320,38 @@ func (a *App) pause(in *Incident) {
 			break
 		}
 		own = ownLine(os.Getpid(), table)
-		grew := false
+		var batch []Proc
 		for _, pid := range descendants(in.Actor.PID, table) {
 			p := table[pid]
 			if done[pid] || own[pid] || a.untouchable(p) {
 				continue
 			}
-			done[pid], grew = true, true
-			if err := suspend(pid); err == nil {
+			done[pid] = true
+			batch = append(batch, p)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		// On disk first. If this client dies, the next one can still find them.
+		before := in.paused
+		in.paused = append(append([]Proc(nil), before...), batch...)
+		in.Held = len(in.paused)
+		if err := a.savePaused(); err != nil {
+			in.paused = before
+			failed = append(failed, fmt.Sprintf("the list of paused programs could not be saved (%v)", err))
+			break
+		}
+		in.paused = before
+		for _, p := range batch {
+			if err := suspend(p.PID); err == nil {
 				in.paused = append(in.paused, p)
 			} else if !gone(err) {
 				failed = append(failed, fmt.Sprintf("%s (%v)", displayName(p), err))
 			}
 		}
-		if !grew {
-			break
-		}
 	}
 	in.Held = len(in.paused)
+	a.noteLogErr(a.savePaused())
 	switch {
 	case in.Held == 0 && len(failed) == 0:
 		in.Status = "ended"
@@ -322,11 +363,11 @@ func (a *App) pause(in *Incident) {
 			in.Status = "alert"
 		}
 		in.step("action", "Could not fully pause it: %s", strings.Join(failed, ", "))
-		go notify(in.Name+" could not be fully paused", "Open Lurewall Client to decide what to do.")
+		go notifyUrgent(in.Name+" could not be fully paused", "Open Lurewall Client to decide what to do.")
 	default:
 		in.Status = "paused"
 		in.step("action", "Paused %s", plural(in.Held, "process", "processes"))
-		go notify(in.Name+" is paused", "It read a decoy and then showed a second sign. Open Lurewall Client to decide.")
+		go notifyUrgent(in.Name+" is paused", "It read a decoy and then showed a second sign. Open Lurewall Client to decide.")
 	}
 	a.noteLogErr(a.write("pause_result", in, map[string]any{"status": in.Status, "held": in.Held, "failed": failed}))
 }
@@ -379,6 +420,7 @@ func (a *App) act(id, what string) error {
 		}
 		in.paused, in.Held, in.exempt = nil, 0, true
 		in.Status = "resumed"
+		a.noteLogErr(a.savePaused())
 		msg := "You let it continue"
 		if what == "trust" {
 			in.Status, msg = "trusted", "You marked it as trusted"
@@ -418,59 +460,13 @@ func (a *App) act(id, what string) error {
 			return fmt.Errorf("could not stop it: %s", strings.Join(e, ", "))
 		}
 		in.paused, in.Held, in.Status, in.exempt = nil, 0, "killed", true
+		a.noteLogErr(a.savePaused())
 		in.step("action", "You stopped it")
 		a.noteLogErr(a.write("killed", in, map[string]any{}))
 	default:
 		return fmt.Errorf("unknown action")
 	}
 	return nil
-}
-
-// watchNetwork looks for connections that began after the decoy was read. An
-// AI agent talks to its own service all day, so for a known agent only the
-// programs it launches count.
-func (a *App) watchNetwork(in *Incident) {
-	begin := time.Now()
-	for time.Since(begin) < time.Hour {
-		wait := 400 * time.Millisecond
-		if time.Since(begin) > 2*time.Minute {
-			wait = 5 * time.Second
-		}
-		select {
-		case <-a.quit:
-			return
-		case <-time.After(wait):
-		}
-		a.mu.Lock()
-		on := in.Status == "watching"
-		a.mu.Unlock()
-		if !on {
-			return
-		}
-		table := listProcs()
-		if p, ok := table[in.Actor.PID]; !ok || !p.same(in.Actor) {
-			a.mu.Lock()
-			if in.Status == "watching" {
-				in.Status = "ended"
-				in.step("info", "It exited on its own")
-			}
-			a.mu.Unlock()
-			return
-		}
-		for pid, list := range remotes(descendants(in.Actor.PID, table)) {
-			if in.AI && pid == in.Actor.PID {
-				continue
-			}
-			for _, r := range list {
-				if !in.baseline[r] {
-					a.mu.Lock()
-					a.signal(in, "new_connection", fmt.Sprintf("%s then connected out to %s", displayName(table[pid]), r))
-					a.mu.Unlock()
-					return
-				}
-			}
-		}
-	}
 }
 
 func (a *App) noteLogErr(err error) {

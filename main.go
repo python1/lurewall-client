@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -60,8 +61,8 @@ func main() {
 	case "verify":
 		err = verifyCmd()
 	case "helper":
-		if len(os.Args) == 4 {
-			err = helperMain(os.Args[2], os.Args[3])
+		if len(os.Args) == 5 {
+			err = helperMain(os.Args[2], os.Args[3], os.Args[4])
 		}
 	case "guard":
 		guard()
@@ -182,7 +183,7 @@ func run() error {
 		return err
 	}
 	a := &App{dir: dir, home: home, cfg: Config{Mode: "alert"}, procs: newProcTable(), port: ln.Addr().(*net.TCPAddr).Port,
-		token: randFrom(alnum, 43), started: time.Now(), quit: make(chan struct{}), decoys: &DecoySet{dir: dir}}
+		token: randFrom(alnum, 43), started: time.Now(), quit: make(chan struct{}), decoys: &DecoySet{dir: dir}, kick: make(chan struct{}, 1)}
 	if b, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
 		if json.Unmarshal(b, &a.cfg) != nil || a.cfg.Mode != "protect" || !pauseAllowed() {
 			a.cfg.Mode = "alert"
@@ -209,7 +210,7 @@ func run() error {
 			fmt.Fprintln(os.Stderr, err)
 			return
 		}
-		watchDecoy(a.decoys, d, a.onPipe)
+		watchDecoy(a.decoys, d, a.onPipe, a.decoyLost)
 		planted = append(planted, d.Path)
 	}
 	for _, r := range homeRecipes {
@@ -221,7 +222,11 @@ func run() error {
 		}
 	}
 	a.noteLogErr(a.log.Append("client_started", "", map[string]any{"version": version, "mode": a.cfg.Mode, "decoys": planted}))
+	a.restorePaused()
 	go a.serve(ln)
+	go a.checkDecoys()
+	go a.watchNetwork()
+	go sampleNetwork(a.quit)
 	if !usePipes {
 		go func() { // Windows: keep recent parents known, so short-lived readers can be traced
 			for {
@@ -241,17 +246,10 @@ func run() error {
 		a.stop()
 	case <-a.quit:
 	}
+	held := a.releaseAll() // first of all: nothing stays frozen behind us
 	for _, p := range a.decoys.removeAll() {
 		fmt.Fprintln(os.Stderr, p)
 	}
-	a.mu.Lock()
-	held := 0
-	for _, in := range a.incidents {
-		if in.Status == "paused" {
-			held++
-		}
-	}
-	a.mu.Unlock()
 	_ = a.log.Append("client_stopped", "", map[string]any{"still_paused": held})
 	a.log.Close()
 	_ = os.Remove(stateFile)
@@ -266,7 +264,7 @@ func startGuard() func() {
 	if err != nil {
 		return func() {}
 	}
-	c := detach(exec.Command(exe, "guard"))
+	c := detach(exec.Command(exe, "guard", strconv.Itoa(os.Getpid())))
 	in, err := c.StdinPipe()
 	if err != nil || c.Start() != nil {
 		return func() {}
@@ -277,7 +275,15 @@ func startGuard() func() {
 
 func guard() {
 	signal.Ignore(os.Interrupt, syscall.SIGTERM)
-	parent := os.Getppid()
+	// The parent says who it is. Asking the system here could be too late: if the
+	// parent has already died, the answer is some other process.
+	if len(os.Args) != 3 {
+		return
+	}
+	parent, err := strconv.Atoi(os.Args[2])
+	if err != nil {
+		return
+	}
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	if st, err := readState(dataDir()); err == nil && st.PID != parent {
 		return // a new client has already taken over

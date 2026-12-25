@@ -20,7 +20,34 @@ jobs:
           persist-credentials: false
       - run: go vet ./...
       - run: go test -v .
+      - name: Unit tests with the race detector
+        if: runner.os != 'Windows'
+        run: go test -race .
       - name: Live attacks
         env:
           LWC_DISPOSABLE: "yes"
-        run: go test -count=1 -tags live -v ./e2e
+        run: go test -count=1 -timeout 17m -tags live -v ./e2e
+  # The tests for the reviewed bugs must fail against the version that had them.
+  before-the-fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: New tests, old client
+        env:
+          LWC_DISPOSABLE: "yes"
+          OLD: 21bc806b77c24172aa3950c1cd7c3235bced4585
+        run: |
+          git worktree add -q "$RUNNER_TEMP/old" "$OLD"
+          rm -r "$RUNNER_TEMP/old/e2e"
+          cp -r e2e regress_test.go "$RUNNER_TEMP/old/"
+          cd "$RUNNER_TEMP/old"
+          (go test -v -run TestFix . ; go test -count=1 -timeout 13m -tags live -v -run TestFix ./e2e) 2>&1 | tee out.txt || true
+          grep -q -- '--- FAIL: TestFix' out.txt
+          # On Linux the old client never saw the full path, so this one can't fail there.
+          if grep -- '--- PASS: TestFix' out.txt | grep -v TestFixFakeInstallFolder; then
+            echo "these pass without the fix, so they prove nothing"; exit 1
+          fi

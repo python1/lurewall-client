@@ -17,11 +17,19 @@ Created by Paul Charydczak. License: AGPL-3.0-only.
    every decoy when you quit.
 2. One decoy read opens a warning. It never does more than that.
 3. A second sign raises an alert: a second decoy, or a new outside connection.
+   Different programs reading different decoys within five minutes raise one
+   combined alert. That one never pauses anything.
 4. Every decision goes into a signed, chained log in Lurewall's format.
 
-**Alert-only is the default. Nothing is paused.** Pausing is opt-in, and it is
-locked off on any system where the live attack tests have not passed. Today that
-means it is locked on macOS and Windows.
+**Alert-only is the default. Nothing is paused.** Pausing is opt-in, and today it
+is locked off on every system. Linux is only a test platform.
+
+If a decoy is deleted or replaced, you get an alert and it shows as not watched.
+The client leaves whatever is there alone. You can put a missing decoy back, and
+you can remove the decoy of a project folder.
+
+If pausing is ever unlocked: paused programs are written to disk before they are
+frozen, let go when the client is shut down, and shown again after a crash.
 
 ## How the Mac version sees a read before the data goes out
 
@@ -35,6 +43,9 @@ end. The client is on that other end. So:
    and a second sign present, it freezes the program here.
 4. Only then does it write the fake contents.
 
+It writes only to a pipe it made itself, and never follows a link. A program that
+reads over and over is made to wait, about two reads a second for each decoy.
+
 This needs no administrator rights because the pipe belongs to you.
 
 **An attacker can detect it.**
@@ -45,6 +56,7 @@ This needs no administrator rights because the pipe belongs to you.
 - A program that opens it in non-blocking mode can leave before it is identified.
   You get an alert that names nobody.
 - Reads by another user or by root may not be identified.
+- Deleting or moving a decoy is noticed within about a second, but not who did it.
 
 If the client is killed, a small second process removes the pipes, because a
 leftover pipe would hang whatever reads it. After a power cut they stay until the
@@ -61,7 +73,8 @@ it can only stop what the program does next, and a fast program may finish first
 Turning on file watching changes the system audit policy (File System and
 Process Creation, success events). The previous setting is restored when the
 client quits. If the helper is killed, it is not. Without the approval, Windows
-reads are not seen at all.
+reads are not seen at all. The approval may come from another administrator's
+account. Only one copy of the client on a computer can watch files at a time.
 
 ## The never-pause list
 
@@ -72,7 +85,8 @@ the children of a hostile program:
   csrss, lsass, dwm and others, plus anything under `/System`, `/usr/libexec`,
   `/usr/sbin`, or the Windows folder. Shells and script hosts in the Windows
   folder are the exception, since attackers borrow them.
-- Security software, terminals, code editors, and Mac apps in an `.app` bundle.
+- Security software, terminals, code editors, and Mac apps in `/Applications`. A
+  Mac app kept anywhere else, such as `~/Applications`, is not on the list.
 - This client and everything it was started from.
 
 A match on name is enough, so **a hostile program that names itself `explorer`
@@ -80,6 +94,18 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
 
 ## Other limits
 
+- New connections are watched for one hour after a decoy read, and the incident
+  says when that ends. A connection shorter than about a tenth of a second can be
+  missed.
+- An AI agent's own connections are listed for information and never count
+  against it. An agent sending secrets out by itself looks the same.
+- On Windows, a connection opened in the last tenth of a second before the read
+  can be mistaken for a new one.
+- Repeated reads nobody can be named for are counted together, one incident a
+  minute for each decoy. Notifications are limited too, and say how many were
+  held back.
+- On Windows, logging off may end the client without letting paused programs go.
+  They are shown again the next time it starts.
 - It catches programs that go looking. A thief that goes straight to your real
   keys touches no decoy and is not seen.
 - Malware running as you can kill the client, read its list of decoys, or rewrite

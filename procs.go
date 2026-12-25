@@ -3,6 +3,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path"
 	"strings"
@@ -31,6 +32,7 @@ type ProcTable struct {
 	mu   sync.Mutex
 	m    map[int]Proc
 	seen map[int]time.Time
+	last time.Time
 }
 
 func newProcTable() *ProcTable { return &ProcTable{m: map[int]Proc{}, seen: map[int]time.Time{}} }
@@ -40,6 +42,7 @@ func (t *ProcTable) refresh() map[int]Proc {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
+	t.last = now
 	for pid, p := range live {
 		t.m[pid], t.seen[pid] = p, now
 	}
@@ -53,6 +56,24 @@ func (t *ProcTable) refresh() map[int]Proc {
 		out[pid] = p
 	}
 	return out
+}
+
+// lookup is refresh, except that on Windows a burst of reads by programs we
+// just listed does not list everything again. Elsewhere a program can change
+// what it is without changing its ID, so it is always looked up afresh.
+func (t *ProcTable) lookup(pids []int) map[int]Proc {
+	t.mu.Lock()
+	known := !usePipes && time.Since(t.last) < 250*time.Millisecond
+	for _, p := range pids {
+		_, ok := t.m[p]
+		known = known && ok
+	}
+	if !known {
+		t.mu.Unlock()
+		return t.refresh()
+	}
+	defer t.mu.Unlock()
+	return maps.Clone(t.m)
 }
 
 func (t *ProcTable) add(p Proc) {
@@ -102,14 +123,12 @@ var (
 		"opencode": "OpenCode", "aider": "Aider", "goose": "Goose", "copilot": "Copilot CLI", "hermes": "Hermes", "ollama": "Ollama", "qwen": "Qwen Code", "amp": "Amp"}
 )
 
-func isApp(p Proc) bool { return strings.Contains(p.Path, ".app/Contents/") }
-
 // protected reports whether a process is on the hard never-pause list. It is
 // checked again for every single process immediately before it is suspended or
 // stopped. A match on name alone is enough: a hostile program that borrows such
 // a name escapes the pause, but is still reported.
 func protected(p Proc) bool {
-	if p.PID <= 4 || isApp(p) {
+	if p.PID <= 4 || vendorFolder(p.Path) {
 		return true
 	}
 	for _, n := range []string{baseName(p.Name), baseName(p.Path)} {
@@ -125,11 +144,6 @@ func protected(p Proc) bool {
 	l := strings.ToLower(p.Path)
 	if root := strings.ToLower(os.Getenv("SystemRoot")); root != "" && strings.HasPrefix(l, root+`\`) {
 		return !borrowed[baseName(l)]
-	}
-	for _, d := range []string{`\windows defender\`, `\windowsapps\claude`, `\anthropicclaude\`} {
-		if strings.Contains(l, d) {
-			return true
-		}
 	}
 	return false
 }

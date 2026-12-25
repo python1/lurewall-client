@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 func quiet(name string, env []string, arg ...string) *exec.Cmd {
@@ -17,10 +18,26 @@ func quiet(name string, env []string, arg ...string) *exec.Cmd {
 	return c
 }
 
-// notify passes text as data, never as script: program names are untrusted.
-func notify(title, body string) {
+// Pauses have their own allowance, so a flood of small warnings can't hide one.
+var (
+	notices = &notifier{b: bucket{burst: 4, every: 20 * time.Second}}
+	urgent  = &notifier{b: bucket{burst: 6, every: 10 * time.Second}}
+)
+
+func notify(title, body string)       { show(notices, title, body) }
+func notifyUrgent(title, body string) { show(urgent, title, body) }
+
+// show passes text as data, never as script: program names are untrusted.
+func show(n *notifier, title, body string) {
 	if os.Getenv("LWC_QUIET") != "" {
 		return
+	}
+	ok, held := n.take(time.Now())
+	if !ok {
+		return
+	}
+	if held > 0 {
+		body += fmt.Sprintf(" (%d more were not shown.)", held)
 	}
 	switch runtime.GOOS {
 	case "darwin":

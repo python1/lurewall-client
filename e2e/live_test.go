@@ -73,11 +73,15 @@ type rig struct {
 	client *exec.Cmd
 	a, b   string
 	n      int
+	helper func(*rig, string)
 }
 
-func start(t *testing.T, mode string) *rig {
+func start(t *testing.T, mode string) *rig { return startWith(t, mode, nil) }
+
+// startWith lets a test start the Windows helper its own way.
+func startWith(t *testing.T, mode string, helper func(*rig, string)) *rig {
 	home := t.TempDir()
-	r := &rig{t: t, home: home, a: filepath.Join(home, ".aws", "credentials.bak"), b: filepath.Join(home, ".npmrc.bak")}
+	r := &rig{t: t, home: home, a: filepath.Join(home, ".aws", "credentials.bak"), b: filepath.Join(home, ".npmrc.bak"), helper: helper}
 	r.env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "LWC_DATA="+filepath.Join(home, "data"), "LWC_QUIET=1", "LWC_PAUSE_TEST=1")
 	r.launch()
 	if mode != "" {
@@ -97,12 +101,22 @@ func (r *rig) launch() {
 	}
 	r.wait("client to start", func() bool { return len(r.state().Decoys) >= 6 })
 	if win { // the test machine is already elevated, so start the helper directly
-		h := exec.Command(exe("lurewall-client"), "helper", fmt.Sprint(r.info().Port), fmt.Sprint(r.client.Process.Pid))
-		h.Env = r.env
-		if err := h.Start(); err != nil {
+		var c struct{ Code string }
+		if _, err := r.call("POST", "/api/code", nil, &c, nil); err != nil {
 			r.t.Fatal(err)
 		}
-		go h.Wait()
+		if r.helper != nil {
+			r.helper(r, c.Code)
+		} else {
+			h := exec.Command(exe("lurewall-client"), "helper", fmt.Sprint(r.info().Port), fmt.Sprint(r.client.Process.Pid), c.Code)
+			// The helper may belong to another account: it must not need our folders.
+			h.Env = append(append([]string(nil), r.env...), "LWC_DATA="+filepath.Join(r.home, "not-here"))
+			h.Stderr = os.Stderr
+			if err := h.Start(); err != nil {
+				r.t.Fatal(err)
+			}
+			go h.Wait()
+		}
 		r.wait("file auditing to arm", func() bool {
 			for _, d := range r.state().Decoys {
 				if !d.Armed {
@@ -119,10 +133,14 @@ type info struct {
 	Port  int
 	Token string
 }
+type decoy struct {
+	ID, Path, Problem string
+	Armed             bool
+}
 type view struct {
 	Mode       string
 	SensorNote string
-	Decoys     []struct{ Armed bool }
+	Decoys     []decoy
 	Incidents  []incident
 }
 

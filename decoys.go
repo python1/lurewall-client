@@ -26,10 +26,66 @@ type Decoy struct {
 	Dirs    []string `json:"dirs"`  // folders we had to create
 	Pipe    bool     `json:"pipe"`
 	Project bool     `json:"project"`
-	Armed   bool     `json:"-"`
-	Hits    int      `json:"-"`
+	Hits    int      `json:"-"` // guarded by App.mu
 	body    []byte
-	real    string // Path with short names and links resolved
+
+	mu    sync.Mutex // guards everything below
+	armed bool
+	lost  string // "", "removed" or "replaced"
+	gen   int    // goes up when a watcher must stand down
+	id    ident  // the exact file or pipe we made
+	real  string // Path with short names and links resolved
+}
+
+func (d *Decoy) setArmed(on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.armed = on && d.lost == ""
+}
+
+func (d *Decoy) status() (armed bool, lost string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.armed, d.lost
+}
+
+// check compares what is at the path with what we put there. It reports a
+// problem once, when it is first seen.
+func (d *Decoy) check() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.checkLocked()
+}
+
+func (d *Decoy) checkLocked() string {
+	if d.lost != "" {
+		return ""
+	}
+	id, err := identify(d.Path)
+	if err == nil && id.same(d.id) {
+		return ""
+	}
+	d.lost, d.armed = "replaced", false
+	if errors.Is(err, os.ErrNotExist) {
+		d.lost = "removed"
+	}
+	return d.lost
+}
+
+// create puts the decoy on disk and remembers exactly what was made.
+func (d *Decoy) create() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := createDecoy(d); err != nil { // fails if anything is there
+		return err
+	}
+	id, err := identify(d.Path)
+	if err != nil {
+		return err
+	}
+	d.id, d.lost, d.real = id, "", realPath(d.Path)
+	d.gen++
+	return nil
 }
 
 type DecoySet struct {
@@ -68,6 +124,8 @@ func envBody() (string, []string) {
 	return fmt.Sprintf("NODE_ENV=production\nDATABASE_URL=postgresql://app:%s@db.internal:5432/app\nJWT_SECRET=%s\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n", db, js, id, sec),
 		[]string{id, sec, db, js}
 }
+
+var errNotOurs = errors.New("not something this client made")
 
 // The names sit beside where real tools look, never on the real path, so no
 // real tool can pick up a fake credential by accident.
@@ -140,7 +198,7 @@ func (s *DecoySet) plant(r recipe, base string, project bool) (*Decoy, error) {
 	err := s.save()
 	s.mu.Unlock()
 	if err == nil {
-		err = createDecoy(d)
+		err = d.create()
 	}
 	if err != nil {
 		s.mu.Lock()
@@ -154,9 +212,6 @@ func (s *DecoySet) plant(r recipe, base string, project bool) (*Decoy, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	s.mu.Lock()
-	d.real = realPath(p) // now, while the file is sure to exist
-	s.mu.Unlock()
 	return d, nil
 }
 
@@ -166,12 +221,79 @@ func (s *DecoySet) all() []*Decoy {
 	return append([]*Decoy(nil), s.list...)
 }
 
-func (s *DecoySet) byPath(p string) *Decoy {
-	full := realPath(p)
+func (s *DecoySet) byID(id string) *Decoy {
+	for _, d := range s.all() {
+		if d.ID == id {
+			return d
+		}
+	}
+	return nil
+}
+
+// asideMark names a pipe that was moved out of the way while it is served.
+const asideMark = ".lwc-"
+
+// sweepAside removes pipes a crash left behind under a temporary name.
+func sweepAside(d *Decoy) {
+	if !d.Pipe {
+		return
+	}
+	dir, base := filepath.Split(d.Path)
+	list, _ := os.ReadDir(dir)
+	for _, e := range list {
+		if strings.HasPrefix(e.Name(), base+asideMark) && e.Type()&os.ModeNamedPipe != 0 {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+func (d *Decoy) removeDirs() {
+	for _, dir := range d.Dirs {
+		_ = os.Remove(dir) // only succeeds when empty
+	}
+}
+
+// retire takes a live decoy down, unless something else now sits at its path.
+func (d *Decoy) retire() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gen++
+	d.armed = false
+	if d.Pipe {
+		if id, err := identify(d.Path); err == nil && !id.same(d.id) || errors.Is(err, errNotOurs) {
+			sweepAside(d)
+			d.removeDirs()
+			return fmt.Errorf("%s is no longer our decoy; left alone", d.Path)
+		}
+		defer wakeWatcher(d)()
+	}
+	return removeDecoy(d)
+}
+
+// drop retires one decoy and forgets it.
+func (s *DecoySet) drop(d *Decoy) error {
+	err := d.retire()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, d := range s.list {
-		if samePath(d.Path, p) || d.real != "" && samePath(d.real, full) {
+	for i, x := range s.list {
+		if x == d {
+			s.list = append(s.list[:i:i], s.list[i+1:]...)
+			break
+		}
+	}
+	if e := s.save(); e != nil {
+		return e
+	}
+	return err
+}
+
+func (s *DecoySet) byPath(p string) *Decoy {
+	full := realPath(p)
+	for _, d := range s.all() {
+		d.mu.Lock()
+		real := d.real
+		d.mu.Unlock()
+		if samePath(d.Path, p) || real != "" && samePath(real, full) {
 			return d
 		}
 	}
@@ -180,6 +302,7 @@ func (s *DecoySet) byPath(p string) *Decoy {
 
 // removeDecoy deletes a decoy only if it is still recognisably ours.
 func removeDecoy(d *Decoy) error {
+	sweepAside(d)
 	st, err := os.Lstat(d.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
@@ -194,9 +317,7 @@ func removeDecoy(d *Decoy) error {
 		}
 		err = os.Remove(d.Path)
 	}
-	for _, dir := range d.Dirs {
-		_ = os.Remove(dir) // only succeeds when empty
-	}
+	d.removeDirs()
 	return err
 }
 
@@ -225,7 +346,13 @@ func (s *DecoySet) removeAll() []string {
 	time.Sleep(20 * time.Millisecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pr := cleanManifest(s.dir)
+	var pr []string
+	for i := len(s.list) - 1; i >= 0; i-- {
+		if err := s.list[i].retire(); err != nil {
+			pr = append(pr, err.Error())
+		}
+	}
+	_ = os.Remove(s.manifest())
 	s.list = nil
 	return pr
 }

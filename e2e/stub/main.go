@@ -2,7 +2,7 @@
 
 // stub is a harmless stand-in for programs in the live tests. It is copied
 // under different names, writes a heartbeat so a freeze is visible from
-// outside, and runs small steps: read, shread, connect, spawn, sleep.
+// outside, and runs small steps: read, shread, connect, brief, peek, spawn, sleep.
 package main
 
 import (
@@ -46,6 +46,20 @@ func main() {
 		case "connect":
 			if c, err := net.Dial("tcp", arg); err == nil {
 				defer c.Close()
+			}
+		case "brief": // brief=address|ms: connect, wait, hang up
+			to, ms, _ := strings.Cut(arg, "|")
+			n, _ := strconv.Atoi(ms)
+			if c, err := net.Dial("tcp", to); err == nil {
+				time.Sleep(time.Duration(n) * time.Millisecond)
+				c.Close()
+			}
+		case "peek": // peek=path|times: open without waiting and leave at once
+			p, times, _ := strings.Cut(arg, "|")
+			n, _ := strconv.Atoi(times)
+			for i := 0; i < n; i++ {
+				peek(p)
+				time.Sleep(60 * time.Millisecond)
 			}
 		case "spawn": // spawn=exe|out|step|step
 			f := strings.Split(arg, "|")

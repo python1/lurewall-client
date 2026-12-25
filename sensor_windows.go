@@ -46,7 +46,28 @@ func realPath(p string) string {
 	return p
 }
 
-func watchDecoy(*DecoySet, *Decoy, func(*Decoy, []int)) {}
+func watchDecoy(*DecoySet, *Decoy, func(*Decoy, []int), func(*Decoy, string)) {}
+
+func wakeWatcher(*Decoy) func() { return func() {} }
+
+// ident is one exact file, with the contents we gave it.
+type ident struct{ fi os.FileInfo }
+
+func (a ident) same(b ident) bool {
+	return a.fi != nil && b.fi != nil && os.SameFile(a.fi, b.fi) && a.fi.Size() == b.fi.Size() && a.fi.ModTime().Equal(b.fi.ModTime())
+}
+
+func identify(p string) (ident, error) {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return ident{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return ident{}, errNotOurs
+	}
+	os.SameFile(fi, fi) // makes Go look up the file's number now, not later
+	return ident{fi}, nil
+}
 
 func sensorNote(a *App) (string, string) {
 	if time.Since(time.UnixMilli(a.helperSeen.Load())) < 8*time.Second {
@@ -79,8 +100,9 @@ func enableDeepWatch(a *App) error {
 		return err
 	}
 	c := hidden(exec.Command(powershell(), "-NoProfile", "-NonInteractive", "-Command",
-		"$ErrorActionPreference='Stop'; Start-Process -FilePath $env:LWC_EXE -ArgumentList @('helper',$env:LWC_PORT,$env:LWC_PID) -Verb RunAs -WindowStyle Hidden"))
-	c.Env = powershellEnv("LWC_EXE="+exe, fmt.Sprintf("LWC_PORT=%d", a.port), fmt.Sprintf("LWC_PID=%d", os.Getpid()))
+		"$ErrorActionPreference='Stop'; Start-Process -FilePath $env:LWC_EXE -ArgumentList @('helper',$env:LWC_PORT,$env:LWC_PID,$env:LWC_CODE) -Verb RunAs -WindowStyle Hidden"))
+	c.Env = powershellEnv("LWC_EXE="+exe, fmt.Sprintf("LWC_PORT=%d", a.port), fmt.Sprintf("LWC_PID=%d", os.Getpid()),
+		"LWC_CODE="+a.codes.issue(5*time.Minute)) // approval can take a while
 	if out, err := c.CombinedOutput(); err != nil {
 		return fmt.Errorf("file watching was not turned on (%s)", firstLine(string(out)))
 	}
@@ -118,10 +140,15 @@ function Had($g){
   return (($v -band 1) -eq 1)
 }
 function Say($o){ [Console]::Out.WriteLine((ConvertTo-Json -Compress -InputObject $o)); [Console]::Out.Flush() }
-$sent=@{}
+$sent=@{}; $round=0
 $mine=$false; $ready=$false
-$mutex=New-Object Threading.Mutex $false,'Global\LurewallClientAudit'
 try {
+  # Any administrator may use it: the next helper can belong to another account.
+  $admins=New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+  $sec=New-Object Security.AccessControl.MutexSecurity
+  $sec.AddAccessRule((New-Object Security.AccessControl.MutexAccessRule $admins,'FullControl','Allow'))
+  $made=$false
+  $mutex=New-Object Threading.Mutex -ArgumentList $false,'Global\LurewallClientAudit',([ref]$made),$sec
   try { $mine=$mutex.WaitOne(20000) }
   catch { if($_.Exception.GetBaseException() -is [Threading.AbandonedMutexException]){ $mine=$true } else { throw } }
   if(-not $mine){ throw 'Another copy of Lurewall Client is already using file watching.' }
@@ -135,16 +162,25 @@ try {
   $everyone=New-Object System.Security.Principal.SecurityIdentifier 'S-1-1-0'
   while(Test-Path -LiteralPath $env:LWC_LIST){
     if(-not (Get-Process -Id $env:LWC_HELPER -ErrorAction SilentlyContinue)){ break }
-    foreach($line in @(Get-Content -LiteralPath $env:LWC_LIST -Encoding UTF8 -ErrorAction SilentlyContinue)){
-      if(-not $line -or $sent[$line]){ continue }
-      $sent[$line]=$true
+    # ReadAllLines, not Get-Content: that one decorates each line, and Windows
+    # PowerShell then turns it into an object instead of text.
+    $lines=@(); try { $lines=[IO.File]::ReadAllLines($env:LWC_LIST) } catch {}
+    $round++
+    foreach($line in $lines){
+      # Look again every few rounds: a decoy that was put back has lost its mark.
+      if(-not $line -or ($sent[$line] -and ($round % 5) -ne 0)){ continue }
+      if(-not [IO.File]::Exists($line)){ $sent.Remove($line); continue }
       try {
         $f=New-Object IO.FileInfo $line
         $acl=$f.GetAccessControl([Security.AccessControl.AccessControlSections]::Audit)
+        $has=@($acl.GetAuditRules($true,$false,[Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' }).Count -gt 0
+        if($has -and $sent[$line]){ continue }
+        $sent[$line]=$true
+        if($has){ Say @{t='armed';path=$line}; continue }
         $acl.AddAuditRule((New-Object Security.AccessControl.FileSystemAuditRule $everyone,'ReadData','Success'))
         $f.SetAccessControl($acl)
         Say @{t='armed';path=$line}
-      } catch { Say @{t='error';path=$line;msg=$_.Exception.Message} }
+      } catch { $sent[$line]=$true; Say @{t='error';path=$line;msg=$_.Exception.Message} }
     }
     $q='*[System[(EventID=4663 or EventID=4688) and EventRecordID>'+$last+']]'
     $evs=@(Get-WinEvent -LogName Security -FilterXPath $q -Oldest -ErrorAction SilentlyContinue)
@@ -153,7 +189,7 @@ try {
       $d=@{}
       foreach($n in ([xml]$e.ToXml()).Event.EventData.Data){ $d[$n.Name]=$n.'#text' }
       if($e.Id -eq 4688){ Say @{t='proc';pid=$d['NewProcessId'];ppid=$d['ProcessId'];exe=$d['NewProcessName']} }
-      else { Say @{t='read';pid=$d['ProcessId'];exe=$d['ProcessName'];path=$d['ObjectName']} }
+      else { Say @{t='read';pid=$d['ProcessId'];exe=$d['ProcessName'];path=$d['ObjectName'];ts=[string][int64]($e.TimeCreated.ToUniversalTime()-[datetime]'1970-01-01').TotalMilliseconds} }
     }
     Say @{t='alive'}
     Start-Sleep -Milliseconds 300
@@ -167,18 +203,26 @@ finally {
 `
 
 // runHelper is the elevated half. It holds no decisions: it only reports reads.
-func runHelper(port, parent string) error {
-	st, err := readState(dataDir())
-	if err != nil || fmt.Sprint(st.Port) != port {
-		return fmt.Errorf("client is not running")
+// It may run under a different administrator's account, so it can't look in the
+// client's data folder. A single-use code gets it the key to the client instead.
+func runHelper(port, parent, code string) error {
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return fmt.Errorf("bad port")
 	}
 	pid, err := strconv.Atoi(parent)
-	if err != nil || pid != st.PID {
-		return fmt.Errorf("client is not running")
+	if err != nil {
+		return fmt.Errorf("bad process ID")
 	}
-	client, err := os.FindProcess(pid)
+	base := "http://127.0.0.1:" + port
+	var st State
+	res, err := (&http.Client{Timeout: 20 * time.Second}).Post(base+"/session", "text/plain", strings.NewReader(code))
 	if err != nil {
 		return fmt.Errorf("client is not running")
+	}
+	err = json.NewDecoder(res.Body).Decode(&st)
+	res.Body.Close()
+	if res.StatusCode != 200 || err != nil || st.Token == "" {
+		return fmt.Errorf("the client did not accept this helper")
 	}
 	c := hidden(exec.Command(powershell(), "-NoProfile", "-NonInteractive", "-Command", auditScript))
 	tmp, err := os.MkdirTemp("", "lwc-helper-")
@@ -200,17 +244,20 @@ func runHelper(port, parent string) error {
 	if err := c.Start(); err != nil {
 		return err
 	}
-	base := "http://127.0.0.1:" + port
 	call := func(method, p string, body io.Reader) (*http.Response, error) {
 		r, _ := http.NewRequest(method, base+p, body)
 		r.Header.Set("X-LWC-Token", st.Token)
 		return (&http.Client{Timeout: 20 * time.Second}).Do(r)
 	}
-	go func() { // the client is gone: let the script restore the audit policy now
-		if _, err := client.Wait(); err == nil {
-			os.Remove(list)
-		}
-	}()
+	// When the client goes, let the script restore the audit policy at once. An
+	// account that may not look at the client relies on the check below instead.
+	if client, err := os.FindProcess(pid); err == nil {
+		go func() {
+			if _, err := client.Wait(); err == nil {
+				os.Remove(list)
+			}
+		}()
+	}
 	go func() { // hand over new decoys; close the script when the client goes away
 		prev, misses := "", 0
 		for misses < 4 {
@@ -219,6 +266,8 @@ func runHelper(port, parent string) error {
 				misses++
 				if res != nil {
 					res.Body.Close()
+				} else {
+					misses++ // nobody is listening: it is most likely gone
 				}
 			} else {
 				misses = 0
@@ -250,6 +299,6 @@ func runHelper(port, parent string) error {
 	return err
 }
 
-func helperMain(port, parent string) error { return runHelper(port, parent) }
+func helperMain(port, parent, code string) error { return runHelper(port, parent, code) }
 
 const sensorLimits = "On Windows this works after the fact. Windows records the read and this app sees the record a moment later, so the program already has the decoy's fake contents by then. Nothing is held back. If pausing is ever turned on, it can only stop what the program does next, and a fast program may finish first."
