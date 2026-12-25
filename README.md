@@ -1,0 +1,106 @@
+# Lurewall Client
+
+**Status: not released. Tested live on Linux only. The Mac and Windows builds
+compile, but have not yet been run on either system.**
+
+A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
+and Windows. Lurewall watches a website. This watches the computer you work on.
+It plants fake credentials where thieves and rogue AI agents look, and tells you
+which program went after them.
+
+Created by Paul Charydczak. License: AGPL-3.0-only.
+
+## What it does
+
+1. Plants decoys such as `~/.aws/credentials.bak` and `~/.ssh/id_ed25519_backup`.
+   It never overwrites a file, never uses a path a real tool reads, and removes
+   every decoy when you quit.
+2. One decoy read opens a warning. It never does more than that.
+3. A second sign raises an alert: a second decoy, or a new outside connection.
+4. Every decision goes into a signed, chained log in Lurewall's format.
+
+**Alert-only is the default. Nothing is paused.** Pausing is opt-in, and it is
+locked off on any system where the live attack tests have not passed. Today that
+means it is locked on macOS and Windows.
+
+## How the Mac version sees a read before the data goes out
+
+A decoy on macOS is a *named pipe*, not an ordinary file. When a program opens a
+pipe to read it, the system makes it wait until something writes to the other
+end. The client is on that other end. So:
+
+1. The program opens the decoy and waits.
+2. The client asks macOS which process has the pipe open (`lsof`).
+3. It applies the rule. In alert-only mode it records the read. With pausing on,
+   and a second sign present, it freezes the program here.
+4. Only then does it write the fake contents.
+
+This needs no administrator rights because the pipe belongs to you.
+
+**An attacker can detect it.**
+
+- `ls -l` shows a `p` and a size of zero. Any check of the file type shows it.
+- A program that only reads ordinary files skips it, and **is never noticed**.
+  `grep -r` and `find -type f` may do this, and so may some real malware.
+- A program that opens it in non-blocking mode can leave before it is identified.
+  You get an alert that names nobody.
+- Reads by another user or by root may not be identified.
+
+If the client is killed, a small second process removes the pipes, because a
+leftover pipe would hang whatever reads it. After a power cut they stay until the
+client next starts.
+
+## Windows works after the fact
+
+**On Windows nothing is held back.** Decoys are ordinary files. With one
+administrator approval, the client turns on Windows' own file auditing for those
+files. Windows records a read, and the client sees the record a moment later. By
+then **the program already has the fake contents**. If pausing is ever unlocked,
+it can only stop what the program does next, and a fast program may finish first.
+
+Turning on file watching changes the system audit policy (File System and
+Process Creation, success events). The previous setting is restored when the
+client quits. If the helper is killed, it is not. Without the approval, Windows
+reads are not seen at all.
+
+## The never-pause list
+
+Checked for every process immediately before it is paused or stopped, including
+the children of a hostile program:
+
+- Desktop and system processes: Finder, Dock, WindowServer, launchd, explorer,
+  csrss, lsass, dwm and others, plus anything under `/System`, `/usr/libexec`,
+  `/usr/sbin`, or the Windows folder. Shells and script hosts in the Windows
+  folder are the exception, since attackers borrow them.
+- Security software, terminals, code editors, and Mac apps in an `.app` bundle.
+- This client and everything it was started from.
+
+A match on name is enough, so **a hostile program that names itself `explorer`
+escapes the pause**. It is still reported. The full list is in `procs.go`.
+
+## Other limits
+
+- It catches programs that go looking. A thief that goes straight to your real
+  keys touches no decoy and is not seen.
+- Malware running as you can kill the client, read its list of decoys, or rewrite
+  the log with the client's own key. Only a checkpoint copied to another machine
+  can prove a log was not rewritten.
+- A backup or search tool that reads two decoys looks the same as a thief.
+
+## Checking the log
+
+    lurewall verify --log events.jsonl --pubkey public.key --anchors checkpoint.json
+
+This is Lurewall's own command. `docs/test-report.md` has its output.
+
+## Tests
+
+    go test .                                        # safe anywhere
+    LWC_DISPOSABLE=yes go test -tags live -v ./e2e   # freezes programs
+
+The live tests refuse to run without that variable. **Only run them on a machine
+you can throw away.** The `vm-tests` workflow runs them on fresh GitHub-hosted
+macOS and Windows virtual machines. It has read-only access and releases nothing.
+
+To unlock pausing on a system, its live tests must pass there, and
+`pauseProven` in `engine.go` is then changed in a reviewed pull request.
