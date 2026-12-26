@@ -149,7 +149,9 @@ func TestUnreadableHeartbeatIsNotAFreeze(t *testing.T) {
 	}
 	t0 := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	look := beats{{at: t0}, {at: t0.Add(900 * time.Millisecond)}}
-	late := func(end, gap time.Duration) string { return t0.Add(end).Format(time.RFC3339Nano) + " " + gap.String() + "\n" }
+	late := func(end, gap time.Duration) string {
+		return t0.Add(end).Format(time.RFC3339Nano) + " " + gap.String() + "\n"
+	}
 	if d := stoodStill(late(-time.Second, 347*time.Millisecond), look); d != 0 {
 		t.Errorf("a standstill before the look counts for %s", d)
 	}
