@@ -1,14 +1,14 @@
 # Test report, 25 December 2026
 
-**Run 8 is not a full pass: one unit test failed once on macOS.** Commit `2ac0f47`,
-on GitHub-hosted virtual machines:
-run 51887361676 (kept private)
+**Run 9 is not a full pass: a mistake in one new test made it fail every time on
+Linux.** Commit `48bc3bb`, on GitHub-hosted virtual machines:
+run 51894727150 (kept private)
 
 | | Linux | macOS 26 | Windows Server 2025 |
 |---|---|---|---|
-| Unit tests | 23 of 23 pass | 24 of 24 pass | 20 of 20 pass |
-| Unit tests with the race detector | pass | **1 failed** | not run |
-| Live attack tests | 29 of 29 pass | 29 of 29 pass | 25 pass, 4 skipped |
+| Unit tests | 25 of 25 pass | 26 of 26 pass | 20 of 20 pass |
+| Unit tests with the race detector | pass | pass | not run |
+| Live attack tests | 30 pass, **1 failed** | 31 of 31 pass | 26 pass, 4 skipped |
 | Pausing | locked off | locked off | locked off |
 
 Ten times each. Nine out of ten would count as a failure:
@@ -21,16 +21,38 @@ Ten times each. Nine out of ten would count as a failure:
 | `TestRepeatedOrdinaryReads` | 10 of 10 | 10 of 10 | 10 of 10 |
 | `TestFixReadOnlyFolderIsReported` | 10 of 10 | 10 of 10 | needs a pipe |
 | `TestFixSlowReaderIsNamed` | 10 of 10 | 10 of 10 | needs a pipe |
+| `TestFixWholeFolderIsReported` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestFixNoOldPipesLeft` | **0 of 10** | 10 of 10 | needs a pipe |
 
-**The failure, not fixed:** `TestSwapLeavesNoGap` swaps a decoy's pipe 500 times
-while something else keeps looking at its path. With the race detector on, 1 of
-19,816 looks failed. The detector itself reported no data race. The same test had
-passed minutes earlier in the same job (37,604 looks) and in every earlier macOS
-run. The test did not record which error the look got, so the cause is not known.
-Until it is, assume that on macOS a program can, very rarely, fail to find a decoy
-while its pipe is being swapped. Such an attempt would not be reported.
+- **The Linux failure, not fixed yet:** Linux cuts program names to 15 letters. The
+  test started `before-both-crash` and waited for that name, while the client
+  rightly reported `before-both-cra`. The test then went on, and its checks for
+  pipes left after quitting, a crash of the client, and a crash of client and guard
+  found nothing wrong.
+- **macOS:** GitHub dropped the first try of the main job before it started, because
+  no Mac was free. Only that job was run again.
 
-The two new live tests, `TestFixReadOnlyFolderIsReported` (as an ordinary user) and
+## The missing decoy of run 8
+
+In run 8 `TestSwapLeavesNoGap` failed once on macOS: 1 of 19,816 looks did not find
+the decoy while its pipe was being swapped. This was reproduced on a Mac under heavy
+load, with only that test and small standalone programs:
+
+| | Misses | Looks |
+|---|---|---|
+| The test, old pipe deleted right after the swap | 46 | 74.8 million |
+| The test, as the client works now | 0 | 80.6 million |
+| Standalone, as the client works now | 0 | 54.3 million |
+
+The error was always "no such file", and looking again at once found the decoy. The
+likely cause is that macOS finds the old pipe by name and then can't read its
+details because it was just deleted. That was not proven inside macOS. The client
+now deletes an old pipe about two seconds later, from its own data folder. No misses
+makes the fault much less likely. It does not prove that it can never happen.
+
+## About these tests
+
+The live tests `TestFixReadOnlyFolderIsReported` (as an ordinary user) and
 `TestFixSlowReaderIsNamed`, both failed on the client as it was at `cd8961a`, on
 Linux and on macOS.
 
@@ -53,7 +75,8 @@ prove it is gone.
 | 5 | `TestBlamesOnlyTheCulprit` failed once on each system, because its folder was deleted while its programs still wrote to it. |
 | 6 | Everything passed, but a review then found that reads in a locked folder were never reported. |
 | 7 | `TestNeverPauseList` passed 9 of 10 on Windows, see "Unexplained". The ten-times job on macOS never started, because no Mac was free. |
-| 8 | See above. |
+| 8 | Everything passed ten of ten, but one unit test failed once on macOS, see "The missing decoy of run 8". |
+| 9 | See above. |
 
 The Windows hang was most likely a walk up the process tree that never ended when a
 process ID was reused. That fault was real and is fixed, but no trace from run 4

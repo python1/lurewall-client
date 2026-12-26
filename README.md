@@ -2,11 +2,9 @@
 
 **Status: not released. Tested only on GitHub-hosted virtual machines (Linux,
 macOS and Windows), never on a real desktop.** In the last full
-run, on 25 December 2026, every live test that applies to a system passed, and the
-least reliable ones passed ten times in a row on each. One unit test failed once on
-macOS and is not fixed: a decoy could not be found for a moment while its pipe was
-being swapped. Results are in `docs/test-report.md`. What is still untested is
-listed below.
+run, on 25 December 2026, everything passed on macOS and Windows. On Linux one new
+test failed every time because of a mistake in the test itself, which is not fixed
+yet. Results are in `docs/test-report.md`. What is still untested is listed below.
 
 A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
 and Windows. Lurewall watches a website. This watches the computer you work on.
@@ -122,8 +120,9 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
   for those two seconds, where a file listing shows it. Whoever opens an old pipe
   is reported and gets an answer.
 - If that exchange fails (a locked folder, a full disk, a filesystem that can't
-  swap files), the read is still reported, and you get an alert that the decoy counts as not watched. The
-  client keeps answering it as well as it can. "Try again" renews it.
+  swap files), the read is still reported, and you get an alert that the decoy
+  counts as not watched. The client keeps answering it as well as it can. "Try
+  again" renews it.
 - A decoy that was moved is reported as removed. The first read under its new name
   is reported too, but later ones are not, and may hang.
 - It catches programs that go looking. A thief that goes straight to your real
