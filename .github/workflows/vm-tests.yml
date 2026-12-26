@@ -38,8 +38,9 @@ jobs:
           LWC_DISPOSABLE: "yes"
         run: go test -count=1 -timeout 17m -tags live -v ./e2e
   # These failures came and went, so one pass is not proof: ten in a row are.
-  # Turned on for run 8. Otherwise started by hand only, to save the allowance.
+  # Started by hand only, because it uses up a lot of the monthly allowance.
   repeat:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

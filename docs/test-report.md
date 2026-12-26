@@ -1,37 +1,34 @@
 # Test report, 25 December 2026
 
-**Run 7 is not a full pass.** Commit `4927ae8`, on GitHub-hosted virtual machines:
-run 51868504628 (kept private)
+**Run 8 is not a full pass: one unit test failed once on macOS.** Commit `2ac0f47`,
+on GitHub-hosted virtual machines:
+run 51887361676 (kept private)
 
 | | Linux | macOS 26 | Windows Server 2025 |
 |---|---|---|---|
 | Unit tests | 23 of 23 pass | 24 of 24 pass | 20 of 20 pass |
-| Race detector | pass | pass | not run |
-| Live attack tests | 28 of 28 pass | 28 of 28 pass | 24 pass, 4 skipped |
+| Unit tests with the race detector | pass | **1 failed** | not run |
+| Live attack tests | 29 of 29 pass | 29 of 29 pass | 25 pass, 4 skipped |
 | Pausing | locked off | locked off | locked off |
 
-Ten times each. Nine out of ten counts as a failure:
+Ten times each. Nine out of ten would count as a failure:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| `TestBlamesOnlyTheCulprit` | 10 of 10 | not run | 10 of 10 |
-| `TestNeverPauseList` | 10 of 10 | not run | **9 of 10** |
-| `TestFixRepeatedReadsAreLimited` | 10 of 10 | not run | needs a pipe |
-| `TestRepeatedOrdinaryReads` | 10 of 10 | not run | 10 of 10 |
-| `TestFixReadOnlyFolderIsReported` | 10 of 10 | not run | needs a pipe |
-| `TestFixSlowReaderIsNamed` | 10 of 10 | not run | needs a pipe |
+| `TestBlamesOnlyTheCulprit` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestNeverPauseList` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestFixRepeatedReadsAreLimited` | 10 of 10 | 10 of 10 | needs a pipe |
+| `TestRepeatedOrdinaryReads` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestFixReadOnlyFolderIsReported` | 10 of 10 | 10 of 10 | needs a pipe |
+| `TestFixSlowReaderIsNamed` | 10 of 10 | 10 of 10 | needs a pipe |
 
-- **macOS repeats:** GitHub had no Mac free, so the job was dropped before any test
-  started. On an earlier commit (`a972a7a`, run 6) the first four passed ten of ten.
-- **Windows failure, cause unknown:** after its hostile parent was stopped, a
-  protected program seemed to make fewer than three heartbeats in 0.9 seconds. The
-  beat values were not recorded. Windows said none of its 8 threads was suspended,
-  the client's signed log does not list it as paused, and it was running
-  afterwards. Its only recorded standstill was 347 ms, too short to explain the
-  failure by itself. The check also took a failed file read for a frozen program,
-  so one failed read would look exactly like this. Since then a failed read is an
-  error of its own, and every beat is recorded. That change has not been run on the
-  virtual machines yet.
+**The failure, not fixed:** `TestSwapLeavesNoGap` swaps a decoy's pipe 500 times
+while something else keeps looking at its path. With the race detector on, 1 of
+19,816 looks failed. The detector itself reported no data race. The same test had
+passed minutes earlier in the same job (37,604 looks) and in every earlier macOS
+run. The test did not record which error the look got, so the cause is not known.
+Until it is, assume that on macOS a program can, very rarely, fail to find a decoy
+while its pipe is being swapped. Such an attempt would not be reported.
 
 The two new live tests, `TestFixReadOnlyFolderIsReported` (as an ordinary user) and
 `TestFixSlowReaderIsNamed`, both failed on the client as it was at `cd8961a`, on
@@ -55,7 +52,8 @@ prove it is gone.
 | 4 | The Windows client hung. Linux missed some of 20 readers. macOS: see "Unexplained". |
 | 5 | `TestBlamesOnlyTheCulprit` failed once on each system, because its folder was deleted while its programs still wrote to it. |
 | 6 | Everything passed, but a review then found that reads in a locked folder were never reported. |
-| 7 | See above. |
+| 7 | `TestNeverPauseList` passed 9 of 10 on Windows, see "Unexplained". The ten-times job on macOS never started, because no Mac was free. |
+| 8 | See above. |
 
 The Windows hang was most likely a walk up the process tree that never ended when a
 process ID was reused. That fault was real and is fixed, but no trace from run 4
@@ -77,6 +75,14 @@ the neighbour there is no such evidence either way. The cause was not found. Sin
 then the tests write their heartbeat in one step, and a test that sees a freeze
 compares the client's signed pause list with the system's own process state. This
 is not counted as fixed.
+
+In run 7 on Windows, `TestNeverPauseList` said a protected program stood still
+after its hostile parent was stopped. The beat values were not recorded. Windows
+said none of its threads was suspended, and the client's log does not list it as
+paused. The check then took a failed file read for a frozen program, which would
+look exactly like this. Now a failed read is an error of its own, and every beat is
+recorded. In run 8 the test passed 10 of 10, and no read failed. The cause in run 7
+is still not known.
 
 ## The wrong-blame bug
 

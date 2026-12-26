@@ -2,10 +2,11 @@
 
 **Status: not released. Tested only on GitHub-hosted virtual machines (Linux,
 macOS and Windows), never on a real desktop.** In the last full
-run, on 25 December 2026, every live test that applies to a system passed once.
-Repeating the least reliable ones ten times passed on Linux, failed once on
-Windows, and did not run on macOS because no Mac was free. Results are in
-`docs/test-report.md`. What is still untested is listed below.
+run, on 25 December 2026, every live test that applies to a system passed, and the
+least reliable ones passed ten times in a row on each. One unit test failed once on
+macOS and is not fixed: a decoy could not be found for a moment while its pipe was
+being swapped. Results are in `docs/test-report.md`. What is still untested is
+listed below.
 
 A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
 and Windows. Lurewall watches a website. This watches the computer you work on.
