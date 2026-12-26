@@ -1,7 +1,12 @@
 # Lurewall Client
 
-**Status: not released. Tested live on Linux only. The Mac and Windows builds
-compile, but have not yet been run on either system.**
+**Status: not released. Tested on GitHub-hosted virtual machines (Linux, macOS and
+Windows), never on a real desktop.** In the last full run there, on 25 December
+2026, everything passed on macOS and Windows. On Linux one new test failed because
+of a mistake in the test itself. With that corrected, every live test passed on
+Linux in a check run outside GitHub. A decoy on a separate filesystem (not a
+physical second disk) passed there too, on Linux only. Results are in
+`docs/test-report.md`. What is still untested is listed below.
 
 A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
 and Windows. Lurewall watches a website. This watches the computer you work on.
@@ -17,11 +22,20 @@ Created by Paul Charydczak. License: AGPL-3.0-only.
    every decoy when you quit.
 2. One decoy read opens a warning. It never does more than that.
 3. A second sign raises an alert: a second decoy, or a new outside connection.
-4. Every decision goes into a signed, chained log in Lurewall's format.
+   Different programs reading different decoys within five minutes raise one
+   combined alert. That one never pauses anything.
+4. Every decision goes into a signed, chained log in Lurewall's format. If
+   anything is ever paused, the log names each process, with its ID and start time.
 
-**Alert-only is the default. Nothing is paused.** Pausing is opt-in, and it is
-locked off on any system where the live attack tests have not passed. Today that
-means it is locked on macOS and Windows.
+**Alert-only is the default. Nothing is paused.** Pausing is opt-in, and today it
+is locked off on every system. Linux is only a test platform.
+
+If a decoy is deleted or replaced, you get an alert and it shows as not watched.
+The client leaves whatever is there alone. You can put a missing decoy back, and
+you can remove the decoy of a project folder.
+
+If pausing is ever unlocked: paused programs are written to disk before they are
+frozen, let go when the client is shut down, and shown again after a crash.
 
 ## How the Mac version sees a read before the data goes out
 
@@ -30,10 +44,13 @@ pipe to read it, the system makes it wait until something writes to the other
 end. The client is on that other end. So:
 
 1. The program opens the decoy and waits.
-2. The client asks macOS which process has the pipe open (`lsof`).
+2. The client asks macOS which process has the pipe open.
 3. It applies the rule. In alert-only mode it records the read. With pausing on,
    and a second sign present, it freezes the program here.
 4. Only then does it write the fake contents.
+
+It writes only to a pipe it made itself, and never follows a link. A program that
+reads over and over is made to wait, about two reads a second for each decoy.
 
 This needs no administrator rights because the pipe belongs to you.
 
@@ -44,7 +61,10 @@ This needs no administrator rights because the pipe belongs to you.
   `grep -r` and `find -type f` may do this, and so may some real malware.
 - A program that opens it in non-blocking mode can leave before it is identified.
   You get an alert that names nobody.
-- Reads by another user or by root may not be identified.
+- Reads by another user or by root may not be identified. The client keeps looking
+  for up to two seconds while anyone has the pipe open, then reports the read as
+  "Unknown program".
+- Deleting or moving a decoy is noticed within about a second, but not who did it.
 
 If the client is killed, a small second process removes the pipes, because a
 leftover pipe would hang whatever reads it. After a power cut they stay until the
@@ -61,7 +81,8 @@ it can only stop what the program does next, and a fast program may finish first
 Turning on file watching changes the system audit policy (File System and
 Process Creation, success events). The previous setting is restored when the
 client quits. If the helper is killed, it is not. Without the approval, Windows
-reads are not seen at all.
+reads are not seen at all. The approval may come from another administrator's
+account. Only one copy of the client on a computer can watch files at a time.
 
 ## The never-pause list
 
@@ -72,7 +93,8 @@ the children of a hostile program:
   csrss, lsass, dwm and others, plus anything under `/System`, `/usr/libexec`,
   `/usr/sbin`, or the Windows folder. Shells and script hosts in the Windows
   folder are the exception, since attackers borrow them.
-- Security software, terminals, code editors, and Mac apps in an `.app` bundle.
+- Security software, terminals, code editors, and Mac apps in `/Applications`. A
+  Mac app kept anywhere else, such as `~/Applications`, is not on the list.
 - This client and everything it was started from.
 
 A match on name is enough, so **a hostile program that names itself `explorer`
@@ -80,12 +102,53 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
 
 ## Other limits
 
+- New connections are watched for one hour after a decoy read, and the incident
+  says when that ends. A connection shorter than about a tenth of a second can be
+  missed.
+- An AI agent's own connections are listed for information and never count
+  against it. An agent sending secrets out by itself looks the same.
+- On Windows, a connection opened in the last tenth of a second before the read
+  can be mistaken for a new one.
+- Repeated reads nobody can be named for are counted together, one incident a
+  minute for each decoy. Notifications are limited too, and say how many were
+  held back.
+- After five incidents in a minute for one program and one decoy, further copies
+  of it are watched but only counted, unless one shows a second sign.
+- On Windows, paused programs are let go at sign-out and shutdown. This is tested
+  by sending the client the messages Windows sends, not with a real sign-out.
+- After each read on macOS a fresh pipe takes the decoy's place, and the old one
+  goes to the client's own data folder in the same step. It is deleted there about
+  two seconds later. If the decoy is on another disk, the old pipe stays beside it
+  for those two seconds, where a file listing shows it. Whoever opens an old pipe
+  is reported and gets an answer.
+- If that exchange fails (a locked folder, a full disk, a filesystem that can't
+  swap files), the read is still reported, and you get an alert that the decoy
+  counts as not watched. The client keeps answering it as well as it can. "Try
+  again" renews it.
+- A decoy that was moved is reported as removed. The first read under its new name
+  is reported too, but later ones are not, and may hang.
 - It catches programs that go looking. A thief that goes straight to your real
   keys touches no decoy and is not seen.
 - Malware running as you can kill the client, read its list of decoys, or rewrite
   the log with the client's own key. Only a checkpoint copied to another machine
   can prove a log was not rewritten.
 - A backup or search tool that reads two decoys looks the same as a thief.
+
+## Not tested yet
+
+- **A real approval prompt on Windows.** The helper works from a second
+  administrator's account, but no standard user has clicked "Turn on" and had
+  someone else approve the Windows prompt.
+- **A real Windows sign-out or shutdown.** The tests send the client the messages
+  Windows sends. Nobody has actually signed out.
+- **Notifications on a real desktop.** The live tests run with them switched off.
+  Only the limit on how many are shown has a unit test.
+- **The Windows helper's warning** when it can't read the Security log.
+
+**Unexplained:** in one macOS test run, two innocent programs seemed to stand
+still for a moment. The client had recorded an alert for one of them, not a pause.
+It has not been seen since, but the cause was never found, so it is not counted as
+fixed. It is one reason pausing stays locked.
 
 ## Checking the log
 
@@ -100,7 +163,8 @@ This is Lurewall's own command. `docs/test-report.md` has its output.
 
 The live tests refuse to run without that variable. **Only run them on a machine
 you can throw away.** The `vm-tests` workflow runs them on fresh GitHub-hosted
-macOS and Windows virtual machines. It has read-only access and releases nothing.
+Linux, macOS and Windows virtual machines. Repeating the least reliable ones ten
+times is a separate job that only runs when it is started by hand. It has read-only access and releases nothing.
 
 To unlock pausing on a system, its live tests must pass there, and
 `pauseProven` in `engine.go` is then changed in a reviewed pull request.

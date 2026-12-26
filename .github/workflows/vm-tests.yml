@@ -1,0 +1,62 @@
+# Live attack tests on fresh virtual machines that are thrown away afterwards.
+# Read-only: this never publishes, releases or deploys anything.
+name: vm-tests
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: runner.os == 'macOS' # the Mac image has no Go of its own
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test -v .
+      - name: Unit tests with the race detector
+        if: runner.os != 'Windows'
+        run: go test -race .
+      # Runs whatever happened above, so a failed run still says why.
+      - name: "macOS: who does the system say has a pipe open?"
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: go test -count=1 -v -run '^TestDiagnosePipeReaders$' .
+      - name: Live attacks
+        if: ${{ !cancelled() }}
+        env:
+          LWC_DISPOSABLE: "yes"
+        run: go test -count=1 -timeout 17m -tags live -v ./e2e
+  # These failures came and went, so one pass is not proof: ten in a row are.
+  # Started by hand only, because it uses up a lot of the monthly allowance.
+  repeat:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Ten times each
+        env:
+          LWC_DISPOSABLE: "yes"
+        run: go test -count=10 -timeout 18m -tags live -v -run "^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$" ./e2e
