@@ -50,6 +50,8 @@ func watchDecoy(*DecoySet, *Decoy, func(*Decoy, []int), func(*Decoy, string)) {}
 
 func wakeWatcher(*Decoy) func() { return func() {} }
 
+func hold(string) func() { return func() {} }
+
 func (d *Decoy) renew() (bool, error) { return false, nil }
 
 // ident is one exact file, with the contents we gave it.

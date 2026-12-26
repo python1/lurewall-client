@@ -6,7 +6,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"time"
@@ -51,11 +53,23 @@ func identify(p string) (ident, error) {
 func wakeWatcher(d *Decoy) func() { return wake(d.Path) }
 
 func wake(path string) func() {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	let := hold(path)
+	return func() { time.AfterFunc(100*time.Millisecond, let) }
+}
+
+// hold opens one of our pipes for reading and writing at once. That never waits,
+// and it frees everyone who is waiting to open it, in either direction. A program
+// waiting on a pipe that is only deleted would wait for ever. When the returned
+// function lets go, readers find the end of the file.
+func hold(path string) func() {
+	if _, err := identify(path); err != nil {
+		return func() {}
+	}
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return func() {}
 	}
-	return func() { time.AfterFunc(100*time.Millisecond, func() { syscall.Close(fd) }) }
+	return func() { syscall.Close(fd) }
 }
 
 // Replaced in tests, to make each of them fail.
@@ -155,17 +169,19 @@ func (w *watcher) run() {
 			}
 			continue
 		}
+		w.s.away.Add(1)
 		aside, problem := w.d.takeAside()
+		if aside == "" {
+			w.s.away.Add(-1)
+		}
 		if problem != "" {
 			w.onLost(w.d, problem)
 		}
 		if aside != "" {
 			go func() {
-				defer os.Remove(aside)
 				seen := w.serve(fd, aside, id, nil)
-				w.latecomers(aside, id, seen)
 				w.s.busy.Add(-1)
-				wakeReaders(aside, w.s.stop.Load)
+				w.s.putAway(aside, id, seen, w.d.body, func(pids []int) { w.onRead(w.d, pids) })
 			}()
 			continue
 		}
@@ -234,21 +250,79 @@ func (w *watcher) serve(fd int, path string, id ident, known map[int]bool) map[i
 	return seen
 }
 
-// latecomers reports a second reader that was still on its way out of open()
-// when the first one was answered. Nobody new can join this pipe any more.
-func (w *watcher) latecomers(path string, id ident, seen map[int]bool) {
-	for end := time.Now().Add(2 * time.Second); hasReader(path, id) && !w.s.stop.Load(); time.Sleep(10 * time.Millisecond) {
-		late := false
-		for _, p := range listReaders(id) {
+// putAway looks after a pipe that was swapped out and served, and deletes it
+// about two seconds later. Deleting it at once can make a program that was just
+// looking up the decoy's name fail, on macOS. Until then somebody may still open
+// it: whoever does is reported, and gets an answer. It also frees readers macOS
+// forgot to tell that the data has ended, which happens when two share a pipe.
+func (s *DecoySet) putAway(path string, id ident, seen map[int]bool, body []byte, onRead func([]int)) {
+	defer s.away.Add(-1)
+	if seen == nil {
+		seen = map[int]bool{}
+	}
+	fresh := func(list []int) (out []int) {
+		for _, p := range list {
 			if !seen[p] {
-				seen[p], late = true, true
-				w.onRead(w.d, []int{p})
+				seen[p] = true
+				out = append(out, p)
 			}
 		}
-		if !late && time.Now().After(end) {
-			return
-		}
+		return
 	}
+	empty := false // the first readers have all gone
+	begin, wait := time.Now(), 10*time.Millisecond
+	for !s.stop.Load() {
+		there := letIn(path, id, func() []byte {
+			pids := readersOf(path, id)
+			now := fresh(pids)
+			if len(now) > 0 || empty && len(pids) == 0 {
+				onRead(now)
+			}
+			if len(now) == len(pids) && (len(now) > 0 || empty) {
+				return body // only new ones: they get the contents too
+			}
+			return nil
+		})
+		empty = empty || !there
+		age, longest := time.Since(begin), 50*time.Millisecond
+		if age > time.Minute || age > 2*time.Second && !there {
+			break
+		}
+		if age > 2*time.Second {
+			longest = time.Second
+		}
+		time.Sleep(wait)
+		wait = min(wait*2, longest)
+	}
+	let := hold(path)
+	_ = os.Remove(path)
+	time.Sleep(50 * time.Millisecond) // for one that had just found the name
+	if now := fresh(listReaders(id)); len(now) > 0 {
+		onRead(now)
+	}
+	let()
+}
+
+// letIn opens a pipe only if someone has it open, or is waiting to, for reading.
+// That lets the waiting ones in. It says whether anyone was there.
+func letIn(path string, id ident, answer func() []byte) bool {
+	fd, err := syscall.Open(path, openPipe|syscall.O_NONBLOCK, 0)
+	for err == syscall.EINTR {
+		fd, err = syscall.Open(path, openPipe|syscall.O_NONBLOCK, 0)
+	}
+	if err != nil {
+		return false
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if syscall.Fstat(fd, &st) != nil {
+		return false
+	}
+	if now, err := identOf(&st); err != nil || !now.same(id) {
+		return false
+	}
+	_, _ = syscall.Write(fd, answer())
+	return true
 }
 
 // linger keeps answering a pipe that could not be renewed. The decoy already
@@ -344,37 +418,58 @@ func (d *Decoy) takeAside() (aside, problem string) {
 	if err == nil {
 		return aside, ""
 	}
+	if errors.Is(err, errMisplaced) {
+		return "", d.failLocked("replaced", err)
+	}
 	if p := d.checkLocked(); p != "" { // it went, or was replaced, meanwhile
 		return "", p
 	}
 	return "", d.failLocked("stuck", err)
 }
 
-func (d *Decoy) renewLocked() (string, error) {
-	aside := d.Path + asideMark + randFrom(alnum, 12)
+var errMisplaced = errors.New("a file that was put there at the last moment could not be put back")
+
+// renewLocked makes the new pipe in the client's own folder and swaps it into
+// place from there. So the old one leaves the decoy's folder in the same step,
+// and a program reading that whole folder can't come across it. If the two are
+// on different disks it has to be done beside the decoy instead.
+func (d *Decoy) renewLocked() (aside string, err error) {
+	name := asideMark + randFrom(alnum, 12)
+	if d.old != "" && os.MkdirAll(d.old, 0o700) == nil {
+		aside = filepath.Join(d.old, filepath.Base(d.Path)+name)
+		if err = d.swapIn(aside); err == nil || errors.Is(err, errNotOurs) || errors.Is(err, errMisplaced) {
+			return aside, err
+		}
+	}
+	aside = d.Path + name
+	return aside, d.swapIn(aside)
+}
+
+func (d *Decoy) swapIn(aside string) error {
 	if err := makePipe(aside); err != nil {
-		return "", err
+		return err
 	}
 	fresh, err := identify(aside)
 	if err != nil {
 		_ = os.Remove(aside)
-		return "", err
+		return err
 	}
 	if err := swapFiles(aside, d.Path); err != nil {
 		_ = os.Remove(aside)
-		return "", err
+		return err
 	}
 	if id, err := identify(aside); err != nil || !id.same(d.id) {
 		// Theirs was swapped in at the last instant: give it back untouched.
-		if swapFiles(aside, d.Path) == nil {
-			if id, err := identify(aside); err == nil && id.same(fresh) {
-				_ = os.Remove(aside)
-			}
+		if err := swapFiles(aside, d.Path); err != nil {
+			return fmt.Errorf("%w: it is now %s (%v)", errMisplaced, aside, err)
 		}
-		return "", errNotOurs
+		if id, err := identify(aside); err == nil && id.same(fresh) {
+			_ = os.Remove(aside)
+		}
+		return errNotOurs
 	}
 	d.id = fresh
-	return aside, nil
+	return nil
 }
 
 // renew tries again to replace a pipe that got stuck. It returns false if the

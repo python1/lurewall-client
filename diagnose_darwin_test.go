@@ -95,7 +95,14 @@ func TestDiagnosePipeReaders(t *testing.T) {
 			}
 			syscall.Write(fd, []byte("x"))
 			syscall.Close(fd)
-			wakeReaders(aside, func() bool { return false })
+			known := map[int]bool{}
+			for _, pid := range found {
+				known[pid] = true
+			}
+			s := &DecoySet{}
+			s.away.Add(1)
+			go s.putAway(aside, ident{uint64(st.Dev), st.Ino}, known, nil, func([]int) {})
+			t.Cleanup(func() { s.settle(10 * time.Second) })
 			for i := 0; i < c.n; i++ {
 				select {
 				case <-done:

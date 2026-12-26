@@ -42,5 +42,3 @@ func listReaders(id ident) (out []int) {
 	}
 	return
 }
-
-func wakeReaders(string, func() bool) {}

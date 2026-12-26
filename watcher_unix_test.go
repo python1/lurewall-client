@@ -5,8 +5,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
@@ -151,4 +153,95 @@ func TestDecoyThatCantBeOpenedIsNotWatched(t *testing.T) {
 	w.read("read once it can be opened again", w.d.Path)
 	w.s.removeAll()
 	w.s.settle(3 * time.Second)
+}
+
+// Whoever opens a pipe that was swapped out is reported and gets an answer,
+// also when it has to stay beside the decoy. In the end none are left.
+func TestOldPipesNeverHang(t *testing.T) {
+	swap := swapFiles
+	for _, c := range []struct {
+		name string
+		swap func(string, string) error
+		dir  func(*watched) string
+	}{
+		{"same disk", swap, func(w *watched) string { return filepath.Join(w.s.dir, oldFolder) }},
+		{"another disk", func(a, b string) error {
+			if filepath.Dir(a) != filepath.Dir(b) {
+				return syscall.EXDEV
+			}
+			return swap(a, b)
+		}, func(w *watched) string { return filepath.Dir(w.d.Path) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			defer func() { swapFiles = swap }()
+			swapFiles = c.swap
+			w := watchOne(t)
+			w.read("the decoy", w.d.Path)
+			old := pipesIn(c.dir(w), "")
+			if len(old) != 1 {
+				t.Fatalf("old pipes: %v", old)
+			}
+			for _, what := range []string{"the old pipe", "the old pipe again"} {
+				w.read(what, old[0])
+			}
+			if armed, lost := w.d.status(); !armed || lost != "" {
+				t.Errorf("armed %v, problem %q", armed, lost)
+			}
+			w.s.settle(10 * time.Second)
+			if left := pipesIn(c.dir(w), ""); len(left) > 0 {
+				t.Errorf("left behind: %v", left)
+			}
+			w.read("the decoy after that", w.d.Path)
+			w.s.removeAll()
+			w.s.settle(5 * time.Second)
+			if left := pipesIn(c.dir(w), ""); len(left) > 0 {
+				t.Errorf("left behind after quitting: %v", left)
+			}
+		})
+	}
+}
+
+// After a crash programs may be waiting on pipes nobody answers any more.
+func TestCleaningUpAfterACrashFreesReaders(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	d := &Decoy{Path: filepath.Join(home, "decoy"), Pipe: true}
+	paths := []string{d.Path, d.Path + asideMark + "beside", filepath.Join(dir, oldFolder, "decoy"+asideMark+"old")}
+	if err := os.Mkdir(filepath.Dir(paths[2]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal([]*Decoy{d})
+	if err := os.WriteFile(filepath.Join(dir, "decoys.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ends := make(chan string, len(paths))
+	for _, p := range paths {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command("cat", p)
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Process.Kill() })
+		go func() { _ = c.Wait(); ends <- p }()
+	}
+	time.Sleep(300 * time.Millisecond) // let them all wait
+	if len(ends) > 0 {
+		t.Fatal("a reader did not wait, so this proves nothing")
+	}
+	if problems := cleanManifest(dir); len(problems) > 0 {
+		t.Error(problems)
+	}
+	for range paths {
+		select {
+		case <-ends:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a reader was left hanging")
+		}
+	}
+	for _, p := range paths {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("left behind: %s", p)
+		}
+	}
 }

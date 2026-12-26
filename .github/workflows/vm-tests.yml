@@ -38,9 +38,8 @@ jobs:
           LWC_DISPOSABLE: "yes"
         run: go test -count=1 -timeout 17m -tags live -v ./e2e
   # These failures came and went, so one pass is not proof: ten in a row are.
-  # Started by hand only, because it uses up a lot of the monthly allowance.
+  # Turned on for run 9. Otherwise started by hand only, to save the allowance.
   repeat:
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -59,4 +58,4 @@ jobs:
       - name: Ten times each
         env:
           LWC_DISPOSABLE: "yes"
-        run: go test -count=10 -timeout 18m -tags live -v -run "^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed)$" ./e2e
+        run: go test -count=10 -timeout 18m -tags live -v -run "^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$" ./e2e

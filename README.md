@@ -116,9 +116,13 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
   of it are watched but only counted, unless one shows a second sign.
 - On Windows, paused programs are let go at sign-out and shutdown. This is tested
   by sending the client the messages Windows sends, not with a real sign-out.
-- After each read on macOS a fresh pipe takes the decoy's place. If that fails (a
-  locked folder, a full disk, a filesystem that can't swap files), the read is
-  still reported, and you get an alert that the decoy counts as not watched. The
+- After each read on macOS a fresh pipe takes the decoy's place, and the old one
+  goes to the client's own data folder in the same step. It is deleted there about
+  two seconds later. If the decoy is on another disk, the old pipe stays beside it
+  for those two seconds, where a file listing shows it. Whoever opens an old pipe
+  is reported and gets an answer.
+- If that exchange fails (a locked folder, a full disk, a filesystem that can't
+  swap files), the read is still reported, and you get an alert that the decoy counts as not watched. The
   client keeps answering it as well as it can. "Try again" renews it.
 - A decoy that was moved is reported as removed. The first read under its new name
   is reported too, but later ones are not, and may hang.

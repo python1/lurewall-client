@@ -5,8 +5,10 @@
 package e2e
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +78,63 @@ func TestFixSlowReaderIsNamed(t *testing.T) {
 	})
 	if took := time.Since(begin); took > 1500*time.Millisecond {
 		t.Errorf("it took %s to give up on a program that had gone", took)
+	}
+}
+
+// pipes lists every pipe anywhere under the test's home, data folder included.
+func (r *rig) pipes() (out []string) {
+	_ = filepath.WalkDir(r.home, func(p string, e fs.DirEntry, err error) error {
+		if err == nil && e.Type()&os.ModeNamedPipe != 0 {
+			out = append(out, p)
+		}
+		return nil
+	})
+	return
+}
+
+func (r *rig) readBoth(name string) {
+	r.run(name, "read="+r.a, "read="+r.b)
+	r.wait(name+" to be reported", func() bool { return r.find(name) != nil })
+}
+
+func TestFixNoOldPipesLeft(t *testing.T) {
+	r := start(t, "")
+	r.readBoth("before-quit")
+	must(t, r.do("quit", "", ""))
+	r.client.Wait()
+	if left := r.pipes(); len(left) > 0 {
+		t.Errorf("left after quitting: %v", left)
+	}
+
+	r.launch()
+	r.readBoth("before-crash")
+	r.client.Process.Kill()
+	r.client.Wait()
+	r.wait("the guard to remove every pipe", func() bool { return len(r.pipes()) == 0 })
+
+	r.launch()
+	r.readBoth("before-both-crash")
+	for _, x := range r.leftovers() { // the guard first, or it would clean up
+		if f := strings.Fields(x.what); len(f) > 4 && filepath.Base(f[2]) == "lurewall-client" && f[3] == "guard" && f[4] == strconv.Itoa(r.client.Process.Pid) {
+			if p, err := os.FindProcess(x.pid); err == nil {
+				p.Kill()
+			}
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	r.client.Process.Kill()
+	r.client.Wait()
+	time.Sleep(500 * time.Millisecond)
+	if n := len(r.pipes()); n < 6 {
+		t.Fatalf("only %d pipes are left, so the guard was still there and this proves nothing", n)
+	}
+	r.launch()
+	if left := r.pipes(); len(left) != 6 {
+		t.Errorf("after a fresh start there should be six decoys and nothing else: %v", left)
+	}
+	must(t, r.do("quit", "", ""))
+	r.client.Wait()
+	if left := r.pipes(); len(left) > 0 {
+		t.Errorf("left after quitting: %v", left)
 	}
 }

@@ -2,7 +2,7 @@
 
 // stub is a harmless stand-in for programs in the live tests. It is copied
 // under different names, writes a heartbeat so a freeze is visible from
-// outside, and runs small steps: read, shread, again, connect, brief, peek, slow, spawn, sleep.
+// outside, and runs small steps: read, shread, again, connect, brief, peek, folder, slow, spawn, sleep.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -81,6 +82,19 @@ func main() {
 				peek(p)
 				time.Sleep(60 * time.Millisecond)
 			}
+		case "folder": // folder=dir|times: read every file in it, over and over
+			dir, times, _ := strings.Cut(arg, "|")
+			n, _ := strconv.Atoi(times)
+			for i := 0; i < n; i++ {
+				list, _ := os.ReadDir(dir)
+				for _, e := range list {
+					if strings.Contains(e.Name(), ".lwc-") {
+						keep([]byte("OLD PIPE BESIDE THE DECOY: " + e.Name() + "\n"))
+					}
+					_, _ = os.ReadFile(filepath.Join(dir, e.Name()))
+				}
+			}
+			keep([]byte("FOLDER DONE\n"))
 		case "slow": // slow=path|ms: attached to the pipe, but not listed for a while
 			p, ms, _ := strings.Cut(arg, "|")
 			n, _ := strconv.Atoi(ms)

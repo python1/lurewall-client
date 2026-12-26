@@ -28,6 +28,7 @@ type Decoy struct {
 	Project bool     `json:"project"`
 	Hits    int      `json:"-"` // guarded by App.mu
 	body    []byte
+	old     string // our own folder for pipes that were swapped out
 
 	mu    sync.Mutex // guards everything below
 	armed bool
@@ -115,6 +116,7 @@ type DecoySet struct {
 	list []*Decoy
 	stop atomic.Bool
 	busy atomic.Int64 // reads being reported right now
+	away atomic.Int64 // swapped-out pipes that still exist
 }
 
 type recipe struct {
@@ -204,7 +206,7 @@ func (s *DecoySet) plant(r recipe, base string, project bool) (*Decoy, error) {
 		return nil, err
 	}
 	body, marks := r.make()
-	d := &Decoy{ID: randFrom(alnum, 10), Kind: r.kind, Path: p, Marks: marks, Pipe: usePipes, Project: project, body: []byte(body)}
+	d := &Decoy{ID: randFrom(alnum, 10), Kind: r.kind, Path: p, Marks: marks, Pipe: usePipes, Project: project, body: []byte(body), old: filepath.Join(s.dir, oldFolder)}
 	for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
 		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
 			break
@@ -252,21 +254,49 @@ func (s *DecoySet) byID(id string) *Decoy {
 	return nil
 }
 
-// asideMark names a pipe that was moved out of the way while it is served.
-const asideMark = ".lwc-"
+// oldFolder is where pipes go when they are swapped out, inside the data folder.
+// asideMark is in their names, also if they have to stay beside the decoy.
+const (
+	oldFolder = "old"
+	asideMark = ".lwc-"
+)
 
-// sweepAside removes pipes a crash left behind under a temporary name.
-func sweepAside(d *Decoy) {
-	if !d.Pipe {
+// discard deletes pipes without leaving anyone waiting on them for ever.
+func discard(paths ...string) {
+	if len(paths) == 0 {
 		return
 	}
-	dir, base := filepath.Split(d.Path)
+	for _, p := range paths {
+		defer hold(p)()
+	}
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+	time.Sleep(50 * time.Millisecond) // for one that had just found the name
+}
+
+func pipesIn(dir, prefix string) (out []string) {
 	list, _ := os.ReadDir(dir)
 	for _, e := range list {
-		if strings.HasPrefix(e.Name(), base+asideMark) && e.Type()&os.ModeNamedPipe != 0 {
-			_ = os.Remove(filepath.Join(dir, e.Name()))
+		if strings.HasPrefix(e.Name(), prefix) && strings.Contains(e.Name(), asideMark) && e.Type()&os.ModeNamedPipe != 0 {
+			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
+	return
+}
+
+// sweepAside removes old pipes of one decoy from beside it.
+func sweepAside(d *Decoy) {
+	if d.Pipe {
+		dir, base := filepath.Split(d.Path)
+		discard(pipesIn(dir, base+asideMark)...)
+	}
+}
+
+// sweepOld empties our own folder of old pipes.
+func sweepOld(dir string) {
+	discard(pipesIn(filepath.Join(dir, oldFolder), "")...)
+	_ = os.Remove(filepath.Join(dir, oldFolder)) // only succeeds when empty
 }
 
 func (d *Decoy) removeDirs() {
@@ -357,6 +387,7 @@ func removeDecoy(d *Decoy) error {
 
 // cleanManifest removes every decoy a previous run recorded.
 func cleanManifest(dir string) (problems []string) {
+	sweepOld(dir)
 	p := filepath.Join(dir, "decoys.json")
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -367,17 +398,26 @@ func cleanManifest(dir string) (problems []string) {
 		return []string{"decoy list is unreadable: " + p}
 	}
 	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].Pipe { // someone may have been waiting since the crash
+			defer hold(list[i].Path)()
+		}
 		if err := removeDecoy(list[i]); err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
 	_ = os.Remove(p)
+	if usePipes && len(list) > 0 {
+		time.Sleep(50 * time.Millisecond) // before letting go of them
+	}
 	return problems
 }
 
 func (s *DecoySet) removeAll() []string {
 	s.stop.Store(true)
 	time.Sleep(20 * time.Millisecond)
+	for end := time.Now().Add(3 * time.Second); s.away.Load() > 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond) // old pipes are being answered and deleted
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var pr []string
@@ -393,7 +433,7 @@ func (s *DecoySet) removeAll() []string {
 
 // settle waits until every read that has begun is reported, but not for ever.
 func (s *DecoySet) settle(limit time.Duration) {
-	for end := time.Now().Add(limit); s.busy.Load() > 0 && time.Now().Before(end); {
+	for end := time.Now().Add(limit); s.busy.Load()+s.away.Load() > 0 && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 }

@@ -51,6 +51,10 @@ func (a *App) decoyLost(d *Decoy, problem string) {
 	where := tilde(d.Path, a.home)
 	name, text := "Decoy "+problem, fmt.Sprintf("The decoy %s was %s. It is not being watched any more, and this client can't tell who did it.", where, problem)
 	switch problem {
+	case "replaced":
+		if why != "" {
+			text += " Also, " + why + "."
+		}
 	case "stuck":
 		name, text = "Decoy can't be renewed", fmt.Sprintf("The decoy %s was read, and a fresh one could not be put in its place (%s). It counts as not watched. While this client runs it still tries to report who reads it.", where, why)
 	case "unreachable":

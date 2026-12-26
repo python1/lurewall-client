@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"os"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -15,25 +14,6 @@ import (
 // lsof can't answer that on macOS: it knows no device number for a named pipe,
 // so a search by path never matches.
 func listReaders(id ident) []int { return pipeReaders(id.ino) }
-
-// wakeReaders frees programs that macOS forgot to tell the data has ended. When
-// two read one pipe at once and the writer closes it, sometimes only one of them
-// is woken and the other would wait for ever. Opening and closing it again helps.
-func wakeReaders(path string, stop func() bool) {
-	var st syscall.Stat_t
-	if syscall.Lstat(path, &st) != nil {
-		return
-	}
-	for i := 1; i <= 60 && !stop(); i++ {
-		time.Sleep(min(time.Duration(i)*50*time.Millisecond, time.Second))
-		if len(pipeReaders(st.Ino)) == 0 {
-			return
-		}
-		if fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0); err == nil {
-			syscall.Close(fd)
-		}
-	}
-}
 
 func procInfo(call, pid, flavor, arg int, b []byte) int {
 	n, _, e := syscall.Syscall6(336, uintptr(call), uintptr(pid), uintptr(flavor), uintptr(arg), uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))

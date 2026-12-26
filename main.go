@@ -262,6 +262,7 @@ func run() error {
 		a.noteLogErr(a.log.Append("decoy_left_behind", "", map[string]any{"problem": p}))
 	}
 	a.decoys.settle(2 * time.Second) // a read that came just now still gets logged
+	sweepOld(a.decoys.dir)
 	_ = a.log.Append("client_stopped", "", map[string]any{"still_paused": held})
 	a.log.Close()
 	_ = os.Remove(stateFile)
