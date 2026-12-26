@@ -1,10 +1,11 @@
 # Lurewall Client
 
 **Status: not released. Tested only on GitHub-hosted virtual machines (Linux,
-macOS and Windows), never on a real desktop.** Every live test that applies to a
-system passed there on 25 December 2026, and the ones that used to fail now and
-then passed ten times in a row. Results are in `docs/test-report.md`. What is still
-untested is listed below.
+macOS and Windows), never on a real desktop.** In the last full
+run, on 25 December 2026, every live test that applies to a system passed once.
+Repeating the least reliable ones ten times passed on Linux, failed once on
+Windows, and did not run on macOS because no Mac was free. Results are in
+`docs/test-report.md`. What is still untested is listed below.
 
 A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
 and Windows. Lurewall watches a website. This watches the computer you work on.
@@ -136,6 +137,7 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
   Windows sends. Nobody has actually signed out.
 - **Notifications on a real desktop.** The live tests run with them switched off.
   Only the limit on how many are shown has a unit test.
+- **The Windows helper's warning** when it can't read the Security log.
 
 **Unexplained:** in one macOS test run, two innocent programs seemed to stand
 still for a moment. The client had recorded an alert for one of them, not a pause.
@@ -155,8 +157,8 @@ This is Lurewall's own command. `docs/test-report.md` has its output.
 
 The live tests refuse to run without that variable. **Only run them on a machine
 you can throw away.** The `vm-tests` workflow runs them on fresh GitHub-hosted
-Linux, macOS and Windows virtual machines, and repeats the ones that used to fail
-now and then ten times. It has read-only access and releases nothing.
+Linux, macOS and Windows virtual machines. Repeating the least reliable ones ten
+times is a separate job that only runs when it is started by hand. It has read-only access and releases nothing.
 
 To unlock pausing on a system, its live tests must pass there, and
 `pauseProven` in `engine.go` is then changed in a reviewed pull request.

@@ -1,23 +1,37 @@
 # Test report, 25 December 2026
 
-Run 6, commit `a972a7a`, on GitHub-hosted virtual machines:
-run 51864885407 (kept private)
+**Run 7 is not a full pass.** Commit `4927ae8`, on GitHub-hosted virtual machines:
+run 51868504628 (kept private)
 
 | | Linux | macOS 26 | Windows Server 2025 |
 |---|---|---|---|
-| Unit tests | 20 of 20 pass | 21 of 21 pass | 20 of 20 pass |
+| Unit tests | 23 of 23 pass | 24 of 24 pass | 20 of 20 pass |
 | Race detector | pass | pass | not run |
-| Live attack tests | 26 of 26 pass | 26 of 26 pass | 24 pass, 4 skipped |
+| Live attack tests | 28 of 28 pass | 28 of 28 pass | 24 pass, 4 skipped |
 | Pausing | locked off | locked off | locked off |
 
-Tests that used to fail now and then, ten times each:
+Ten times each. Nine out of ten counts as a failure:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| `TestBlamesOnlyTheCulprit` | 10 of 10 | 10 of 10 | 10 of 10 |
-| `TestNeverPauseList` | 10 of 10 | 10 of 10 | 10 of 10 |
-| `TestFixRepeatedReadsAreLimited` | 10 of 10 | 10 of 10 | needs a pipe |
-| `TestRepeatedOrdinaryReads` | 10 of 10 | 10 of 10 | 10 of 10 |
+| `TestBlamesOnlyTheCulprit` | 10 of 10 | not run | 10 of 10 |
+| `TestNeverPauseList` | 10 of 10 | not run | **9 of 10** |
+| `TestFixRepeatedReadsAreLimited` | 10 of 10 | not run | needs a pipe |
+| `TestRepeatedOrdinaryReads` | 10 of 10 | not run | 10 of 10 |
+| `TestFixReadOnlyFolderIsReported` | 10 of 10 | not run | needs a pipe |
+| `TestFixSlowReaderIsNamed` | 10 of 10 | not run | needs a pipe |
+
+- **macOS repeats:** GitHub had no Mac free, so the job was dropped before any test
+  started. On an earlier commit (`a972a7a`, run 6) the first four passed ten of ten.
+- **Windows failure:** after its hostile parent was stopped, a protected program
+  made too few heartbeats in 0.9 seconds. Windows said none of its 8 threads was
+  suspended, the client's signed log does not list it as paused, and it was still
+  running afterwards. It had stood still once, for 347 ms. That points to a slow
+  machine, not a freeze, but it does not prove it.
+
+The two new live tests, `TestFixReadOnlyFolderIsReported` (as an ordinary user) and
+`TestFixSlowReaderIsNamed`, both failed on the client as it was at `cd8961a`, on
+Linux and on macOS.
 
 Skipped on Windows: `TestOrdinaryToolsDoNotHang`, `TestFixLeftoverNewFile` and
 `TestFixRepeatedReadsAreLimited` need named pipes, which Windows decoys are not.
@@ -36,7 +50,8 @@ prove it is gone.
 | 3 | macOS could not name any reader: `lsof` does not find a named pipe by its path there. |
 | 4 | The Windows client hung. Linux missed some of 20 readers. macOS: see "Unexplained". |
 | 5 | `TestBlamesOnlyTheCulprit` failed once on each system, because its folder was deleted while its programs still wrote to it. |
-| 6 | Everything passed. |
+| 6 | Everything passed, but a review then found that reads in a locked folder were never reported. |
+| 7 | See above. |
 
 The Windows hang was most likely a walk up the process tree that never ended when a
 process ID was reused. That fault was real and is fixed, but no trace from run 4
@@ -47,6 +62,7 @@ proves it was the cause.
 - A real approval prompt on Windows, asked for by a standard user.
 - A real Windows sign-out or shutdown (only its messages are sent).
 - Notifications on a real desktop.
+- The Windows helper's warning when it can't read the Security log.
 
 ## Unexplained
 
