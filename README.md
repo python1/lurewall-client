@@ -1,10 +1,11 @@
 # Lurewall Client
 
-**Status: not released. Tested only on GitHub-hosted virtual machines (Linux,
-macOS and Windows), never on a real desktop.** In the last full
-run, on 25 December 2026, everything passed on macOS and Windows. On Linux one new
-test failed every time because of a mistake in the test itself, which is not fixed
-yet. Results are in `docs/test-report.md`. What is still untested is listed below.
+**Status: not released. Tested on GitHub-hosted virtual machines (Linux, macOS and
+Windows), never on a real desktop.** In the last full run there, on 25 December
+2026, everything passed on macOS and Windows. On Linux one new test failed because
+of a mistake in the test itself. With that corrected, every live test passed on
+Linux in a check run outside GitHub, which also covered a decoy on a real second
+disk. Results are in `docs/test-report.md`. What is still untested is listed below.
 
 A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
 and Windows. Lurewall watches a website. This watches the computer you work on.

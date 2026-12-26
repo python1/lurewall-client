@@ -1,7 +1,7 @@
 # Test report, 25 December 2026
 
-**Run 9 is not a full pass: a mistake in one new test made it fail every time on
-Linux.** Commit `48bc3bb`, on GitHub-hosted virtual machines:
+**Run 9 was not a full pass: a mistake in one new test made it fail every time on
+Linux. That is corrected, and the test then passed outside GitHub, see below.** Commit `48bc3bb`, on GitHub-hosted virtual machines:
 run 51894727150 (kept private)
 
 | | Linux | macOS 26 | Windows Server 2025 |
@@ -24,13 +24,22 @@ Ten times each. Nine out of ten would count as a failure:
 | `TestFixWholeFolderIsReported` | 10 of 10 | 10 of 10 | 10 of 10 |
 | `TestFixNoOldPipesLeft` | **0 of 10** | 10 of 10 | needs a pipe |
 
-- **The Linux failure, not fixed yet:** Linux cuts program names to 15 letters. The
+- **The Linux failure, corrected since:** Linux cuts program names to 15 letters. The
   test started `before-both-crash` and waited for that name, while the client
   rightly reported `before-both-cra`. The test then went on, and its checks for
   pipes left after quitting, a crash of the client, and a crash of client and guard
-  found nothing wrong.
+  found nothing wrong. The name is now `both-crash`. Nothing else in the code changed.
 - **macOS:** GitHub dropped the first try of the main job before it started, because
   no Mac was free. Only that job was run again.
+
+## Checked outside GitHub
+
+After that correction, the tests were run on Linux as a normal user, outside GitHub
+and outside this repository. There is no GitHub run to look at for these results:
+
+- Live attack tests: 31 of 31 pass.
+- All eight repeated tests: 10 of 10 each, `TestFixNoOldPipesLeft` included.
+- A decoy on a real second disk was tested too. The unit test only simulates one.
 
 ## The missing decoy of run 8
 

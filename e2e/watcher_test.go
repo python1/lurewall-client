@@ -113,7 +113,7 @@ func TestFixNoOldPipesLeft(t *testing.T) {
 	r.wait("the guard to remove every pipe", func() bool { return len(r.pipes()) == 0 })
 
 	r.launch()
-	r.readBoth("before-both-crash")
+	r.readBoth("both-crash")
 	for _, x := range r.leftovers() { // the guard first, or it would clean up
 		if f := strings.Fields(x.what); len(f) > 4 && filepath.Base(f[2]) == "lurewall-client" && f[3] == "guard" && f[4] == strconv.Itoa(r.client.Process.Pid) {
 			if p, err := os.FindProcess(x.pid); err == nil {
