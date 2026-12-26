@@ -50,6 +50,8 @@ func watchDecoy(*DecoySet, *Decoy, func(*Decoy, []int), func(*Decoy, string)) {}
 
 func wakeWatcher(*Decoy) func() { return func() {} }
 
+func (d *Decoy) renew() (bool, error) { return false, nil }
+
 // ident is one exact file, with the contents we gave it.
 type ident struct{ fi os.FileInfo }
 
@@ -183,7 +185,12 @@ try {
       } catch { $sent[$line]=$true; Say @{t='error';path=$line;msg=$_.Exception.Message} }
     }
     $q='*[System[(EventID=4663 or EventID=4688) and EventRecordID>'+$last+']]'
-    $evs=@(Get-WinEvent -LogName Security -FilterXPath $q -Oldest -ErrorAction SilentlyContinue)
+    $bad=$null
+    $evs=@(Get-WinEvent -LogName Security -FilterXPath $q -Oldest -ErrorAction SilentlyContinue -ErrorVariable bad)
+    # "Nothing new" is also an error. Any other one means reads are being missed.
+    $bad=@($bad | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' })
+    if($bad.Count){ $failed++ } else { $failed=0 }
+    if($failed -eq 5){ Say @{t='error';msg='the Security log can not be read: '+$bad[0].ToString()} }
     foreach($e in $evs){
       $last=$e.RecordId
       $d=@{}

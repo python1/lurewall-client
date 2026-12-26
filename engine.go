@@ -154,10 +154,11 @@ func (in *Incident) step(kind, f string, v ...any) {
 // while this runs, so a pause lands before it receives anything.
 func (a *App) decoyRead(d *Decoy, pids []int, via string, at int64) {
 	table := a.procs.lookup(pids)
-	handled := false
+	handled, missed := false, false
 	for _, pid := range pids {
 		p, ok := table[pid]
 		if !ok || p.Start > at+1500 { // it started after the read: a reused ID
+			missed = true
 			continue
 		}
 		handled = true
@@ -167,7 +168,7 @@ func (a *App) decoyRead(d *Decoy, pids []int, via string, at int64) {
 		}
 		a.touch(d, pid, table, via, at)
 	}
-	if !handled {
+	if !handled || missed { // nobody may be left out
 		a.unattributed(d, time.Now())
 	}
 }

@@ -45,11 +45,22 @@ func (a *App) decoyLost(d *Decoy, problem string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	in := &Incident{ID: randFrom(alnum, 8), Status: "alert", Name: "Decoy " + problem, Opened: now()}
-	in.step("signal", "The decoy %s was %s. It is not being watched any more, and this client can't tell who did it.", tilde(d.Path, a.home), problem)
+	d.mu.Lock()
+	why := d.why
+	d.mu.Unlock()
+	where := tilde(d.Path, a.home)
+	name, text := "Decoy "+problem, fmt.Sprintf("The decoy %s was %s. It is not being watched any more, and this client can't tell who did it.", where, problem)
+	switch problem {
+	case "stuck":
+		name, text = "Decoy can't be renewed", fmt.Sprintf("The decoy %s was read, and a fresh one could not be put in its place (%s). It counts as not watched. While this client runs it still tries to report who reads it.", where, why)
+	case "unreachable":
+		name, text = "Decoy can't be watched", fmt.Sprintf("The decoy %s can't be reached (%s). It is not being watched.", where, why)
+	}
+	in := &Incident{ID: randFrom(alnum, 8), Status: "alert", Name: name, Opened: now()}
+	in.step("signal", "%s", text)
 	a.addIncident(in)
-	a.noteLogErr(a.log.Append("decoy_"+problem, "", map[string]any{"decoy": d.Path, "kind": d.Kind, "incident": in.ID}))
-	go notify("A decoy was "+problem, d.Path+" is no longer being watched.")
+	a.noteLogErr(a.log.Append("decoy_"+problem, "", map[string]any{"decoy": d.Path, "kind": d.Kind, "incident": in.ID, "reason": why}))
+	go notify(name, text)
 }
 
 // putBack plants a lost decoy again, only if nothing is in its place.
@@ -61,6 +72,11 @@ func (a *App) putBack(id string) error {
 	if _, lost := d.status(); lost == "" {
 		return fmt.Errorf("that decoy is still in place")
 	}
+	if still, err := d.renew(); err != nil {
+		return fmt.Errorf("it still can't be renewed: %v", err)
+	} else if still {
+		return a.watchAgain(d)
+	}
 	if err := os.MkdirAll(filepath.Dir(d.Path), 0o700); err != nil {
 		return err
 	}
@@ -69,6 +85,10 @@ func (a *App) putBack(id string) error {
 	} else if err != nil {
 		return err
 	}
+	return a.watchAgain(d)
+}
+
+func (a *App) watchAgain(d *Decoy) error {
 	watchDecoy(a.decoys, d, a.onPipe, a.decoyLost)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -82,6 +102,10 @@ func (a *App) removeProject(id string) error {
 		return fmt.Errorf("only a project decoy can be removed")
 	}
 	problem := a.decoys.drop(d)
+	if a.decoys.byID(id) != nil { // it could not be removed: keep answering it
+		watchDecoy(a.decoys, d, a.onPipe, a.decoyLost)
+		return problem
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	keep := []string{}

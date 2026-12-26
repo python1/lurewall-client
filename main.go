@@ -259,7 +259,9 @@ func run() error {
 	held := a.releaseAll() // first of all: nothing stays frozen behind us
 	for _, p := range a.decoys.removeAll() {
 		fmt.Fprintln(os.Stderr, p)
+		a.noteLogErr(a.log.Append("decoy_left_behind", "", map[string]any{"problem": p}))
 	}
+	a.decoys.settle(2 * time.Second) // a read that came just now still gets logged
 	_ = a.log.Append("client_stopped", "", map[string]any{"still_paused": held})
 	a.log.Close()
 	_ = os.Remove(stateFile)

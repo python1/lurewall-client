@@ -47,8 +47,6 @@ proves it was the cause.
 - A real approval prompt on Windows, asked for by a standard user.
 - A real Windows sign-out or shutdown (only its messages are sent).
 - Notifications on a real desktop.
-- `lurewall verify` on a log from this version. The output below is from before the
-  log named each paused process. The client's own check passes on the new log.
 
 ## Unexplained
 
@@ -70,6 +68,10 @@ now covers it with an innocent parent and an innocent neighbour.
 ## Lurewall's own verifier on this client's log
 
 Lurewall commit 3ea678e (v0.5.0), its pinned signing code, unmodified.
+
+`lurewall verify` also passes on a log from commit `cd8961a`, which names each
+paused process. That was checked on Linux, outside this repository. The output
+below is from an earlier log.
 
 ```
 $ lurewall verify --log events.jsonl --pubkey public.key --anchors checkpoint.json

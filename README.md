@@ -59,7 +59,9 @@ This needs no administrator rights because the pipe belongs to you.
   `grep -r` and `find -type f` may do this, and so may some real malware.
 - A program that opens it in non-blocking mode can leave before it is identified.
   You get an alert that names nobody.
-- Reads by another user or by root may not be identified.
+- Reads by another user or by root may not be identified. The client keeps looking
+  for up to two seconds while anyone has the pipe open, then reports the read as
+  "Unknown program".
 - Deleting or moving a decoy is noticed within about a second, but not who did it.
 
 If the client is killed, a small second process removes the pipes, because a
@@ -112,6 +114,12 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
   of it are watched but only counted, unless one shows a second sign.
 - On Windows, paused programs are let go at sign-out and shutdown. This is tested
   by sending the client the messages Windows sends, not with a real sign-out.
+- After each read on macOS a fresh pipe takes the decoy's place. If that fails (a
+  locked folder, a full disk, a filesystem that can't swap files), the read is
+  still reported, and you get an alert that the decoy counts as not watched. The
+  client keeps answering it as well as it can. "Try again" renews it.
+- A decoy that was moved is reported as removed. The first read under its new name
+  is reported too, but later ones are not, and may hang.
 - It catches programs that go looking. A thief that goes straight to your real
   keys touches no decoy and is not seen.
 - Malware running as you can kill the client, read its list of decoys, or rewrite
@@ -128,8 +136,6 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
   Windows sends. Nobody has actually signed out.
 - **Notifications on a real desktop.** The live tests run with them switched off.
   Only the limit on how many are shown has a unit test.
-- **Lurewall's own `verify` command** on a log from this version. It passed on an
-  earlier one, before the log named each paused process.
 
 **Unexplained:** in one macOS test run, two innocent programs seemed to stand
 still for a moment. The client had recorded an alert for one of them, not a pause.

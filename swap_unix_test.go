@@ -39,7 +39,7 @@ func TestSwapLeavesNoGap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		aside, problem := d.takeAside(fd)
+		aside, problem := d.takeAside()
 		syscall.Close(fd)
 		if aside == "" || problem != "" {
 			t.Fatalf("swap %d: %q %q", i, aside, problem)

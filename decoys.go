@@ -31,7 +31,8 @@ type Decoy struct {
 
 	mu    sync.Mutex // guards everything below
 	armed bool
-	lost  string // "", "removed" or "replaced"
+	lost  string // "", "removed", "replaced", "stuck" or "unreachable"
+	why   string // the system's reason for the last two
 	gen   int    // goes up when a watcher must stand down
 	id    ident  // the exact file or pipe we made
 	real  string // Path with short names and links resolved
@@ -65,11 +66,31 @@ func (d *Decoy) checkLocked() string {
 	if err == nil && id.same(d.id) {
 		return ""
 	}
-	d.lost, d.armed = "replaced", false
-	if errors.Is(err, os.ErrNotExist) {
-		d.lost = "removed"
+	switch {
+	case err == nil || errors.Is(err, errNotOurs):
+		return d.failLocked("replaced", nil)
+	case errors.Is(err, os.ErrNotExist):
+		return d.failLocked("removed", nil)
 	}
-	return d.lost
+	return d.failLocked("unreachable", err)
+}
+
+// fail records once that the decoy can no longer be relied on.
+func (d *Decoy) fail(problem string, err error) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lost != "" {
+		return ""
+	}
+	return d.failLocked(problem, err)
+}
+
+func (d *Decoy) failLocked(problem string, err error) string {
+	d.lost, d.armed, d.why = problem, false, ""
+	if err != nil {
+		d.why = err.Error()
+	}
+	return problem
 }
 
 // create puts the decoy on disk and remembers exactly what was made.
@@ -83,7 +104,7 @@ func (d *Decoy) create() error {
 	if err != nil {
 		return err
 	}
-	d.id, d.lost, d.real = id, "", realPath(d.Path)
+	d.id, d.lost, d.why, d.real = id, "", "", realPath(d.Path)
 	d.gen++
 	return nil
 }
@@ -93,6 +114,7 @@ type DecoySet struct {
 	dir  string
 	list []*Decoy
 	stop atomic.Bool
+	busy atomic.Int64 // reads being reported right now
 }
 
 type recipe struct {
@@ -273,6 +295,18 @@ func (d *Decoy) retire() error {
 // drop retires one decoy and forgets it.
 func (s *DecoySet) drop(d *Decoy) error {
 	err := d.retire()
+	if err != nil && d.Pipe {
+		d.mu.Lock()
+		id, e := identify(d.Path)
+		still := e == nil && id.same(d.id)
+		if still {
+			d.failLocked("stuck", err)
+		}
+		d.mu.Unlock()
+		if still {
+			return err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, x := range s.list {
@@ -355,4 +389,11 @@ func (s *DecoySet) removeAll() []string {
 	_ = os.Remove(s.manifest())
 	s.list = nil
 	return pr
+}
+
+// settle waits until every read that has begun is reported, but not for ever.
+func (s *DecoySet) settle(limit time.Duration) {
+	for end := time.Now().Add(limit); s.busy.Load() > 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
 }

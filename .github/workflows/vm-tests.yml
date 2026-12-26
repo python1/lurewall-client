@@ -57,4 +57,32 @@ jobs:
       - name: Ten times each
         env:
           LWC_DISPOSABLE: "yes"
-        run: go test -count=10 -timeout 18m -tags live -v -run "^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads)$" ./e2e
+        run: go test -count=10 -timeout 18m -tags live -v -run "^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed)$" ./e2e
+  # Only for run 7: the two new live tests must fail on the client as it was.
+  old-client:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: runner.os == 'macOS'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Both must fail on 545a30d
+        env:
+          LWC_DISPOSABLE: "yes"
+        run: |
+          id -u
+          git worktree add ../old 545a30da1e632c2c8b72a19fddf013c9f283c710
+          cp -R e2e/. ../old/e2e/
+          cd ../old
+          go test -count=1 -timeout 8m -tags live -v -run '^(TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed)$' ./e2e | tee ../old.log || true
+          test "$(grep -c '^--- FAIL: TestFix' ../old.log)" = 2

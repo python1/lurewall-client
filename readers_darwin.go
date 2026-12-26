@@ -14,13 +14,7 @@ import (
 //
 // lsof can't answer that on macOS: it knows no device number for a named pipe,
 // so a search by path never matches.
-func listReaders(path string) []int {
-	var st syscall.Stat_t
-	if syscall.Lstat(path, &st) != nil {
-		return nil
-	}
-	return pipeReaders(st.Ino)
-}
+func listReaders(id ident) []int { return pipeReaders(id.ino) }
 
 // wakeReaders frees programs that macOS forgot to tell the data has ended. When
 // two read one pipe at once and the writer closes it, sometimes only one of them

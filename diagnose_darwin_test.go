@@ -62,7 +62,7 @@ func TestDiagnosePipeReaders(t *testing.T) {
 			aside := p + asideMark + "x"
 			os.Rename(p, aside)
 			from := time.Now()
-			found := readersOf(aside)
+			found := readersOf(aside, ident{uint64(st.Dev), st.Ino})
 			took := ms(from)
 			t.Logf("%s #%d: started %v", c.name, try, started)
 			t.Logf("    kernel (used by the client): found %v in %s; first listed after %s", found, took, seen)
