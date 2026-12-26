@@ -158,7 +158,7 @@ func TestFixDifferentProgramsRaiseOneAlert(t *testing.T) {
 	if n != 1 || r.logged("combined_alert") != 1 {
 		t.Errorf("%d combined alerts", n)
 	}
-	if !beating(p.beat) || !beating(q.beat) || !beating(z.beat) {
+	if !r.beating(p.beat) || !r.beating(q.beat) || !r.beating(z.beat) {
 		t.Error("a combined alert paused something")
 	}
 }
@@ -173,11 +173,11 @@ func TestFixPausedSurvivesACrash(t *testing.T) {
 	r.wait("the crash guard to remove decoys", func() bool { _, e := os.Lstat(r.a); return e != nil })
 	r.launch()
 	i := r.until("frozen", "paused")
-	if beating(p.beat) {
+	if r.beating(p.beat) {
 		t.Error("it was not frozen any more")
 	}
 	must(t, r.do("resume", i.ID, ""))
-	if !beating(p.beat) {
+	if !r.beating(p.beat) {
 		t.Error("it could not be released after the crash")
 	}
 }
@@ -191,7 +191,7 @@ func TestFixShutdownReleasesPaused(t *testing.T) {
 	r.until("frozen", "paused")
 	must(t, r.client.Process.Signal(syscall.SIGTERM))
 	r.client.Wait()
-	if !beating(p.beat) {
+	if !r.beating(p.beat) {
 		t.Error("shutdown left a program frozen")
 	}
 }
@@ -266,7 +266,7 @@ func TestFixAgentConnectionsAreListed(t *testing.T) {
 		i := r.find("Codex")
 		return i != nil && strings.Contains(steps(i), "info: Codex itself connected to "+l)
 	})
-	if i := r.find("Codex"); i == nil || i.Status != "watching" || len(i.Signals) != 0 || !beating(p.beat) {
+	if i := r.find("Codex"); i == nil || i.Status != "watching" || len(i.Signals) != 0 || !r.beating(p.beat) {
 		t.Errorf("information was treated as evidence: %+v", i)
 	}
 }

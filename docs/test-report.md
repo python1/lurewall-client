@@ -23,11 +23,15 @@ Ten times each. Nine out of ten counts as a failure:
 
 - **macOS repeats:** GitHub had no Mac free, so the job was dropped before any test
   started. On an earlier commit (`a972a7a`, run 6) the first four passed ten of ten.
-- **Windows failure:** after its hostile parent was stopped, a protected program
-  made too few heartbeats in 0.9 seconds. Windows said none of its 8 threads was
-  suspended, the client's signed log does not list it as paused, and it was still
-  running afterwards. It had stood still once, for 347 ms. That points to a slow
-  machine, not a freeze, but it does not prove it.
+- **Windows failure, cause unknown:** after its hostile parent was stopped, a
+  protected program seemed to make fewer than three heartbeats in 0.9 seconds. The
+  beat values were not recorded. Windows said none of its 8 threads was suspended,
+  the client's signed log does not list it as paused, and it was running
+  afterwards. Its only recorded standstill was 347 ms, too short to explain the
+  failure by itself. The check also took a failed file read for a frozen program,
+  so one failed read would look exactly like this. Since then a failed read is an
+  error of its own, and every beat is recorded. That change has not been run on the
+  virtual machines yet.
 
 The two new live tests, `TestFixReadOnlyFolderIsReported` (as an ordinary user) and
 `TestFixSlowReaderIsNamed`, both failed on the client as it was at `cd8961a`, on

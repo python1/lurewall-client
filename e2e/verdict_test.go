@@ -58,15 +58,23 @@ func systemState(pid int) (stopped bool, text string) {
 // why explains a program that did not seem to be running (or not stopped). It
 // never changes a result: the test has already failed when this is called.
 func (r *rig) why(beat string) string {
-	read := func() int { b, _ := os.ReadFile(beat); n, _ := strconv.Atoi(string(b)); return n }
+	look := r.seen[beat] // what the failed check saw
 	pid := pidOf(beat)
 	stopped, state := systemState(pid)
 	paused := r.loggedPause(beat)
-	from := read()
+	from, e1 := readBeat(beat)
 	time.Sleep(2 * time.Second)
-	moved := read() - from
+	to, e2 := readBeat(beat)
+	next := fmt.Sprintf("%d beats in the next 2 s", to-from)
+	if e1 != nil || e2 != nil {
+		next = fmt.Sprintf("the next 2 s could not be read: %v, %v", e1, e2)
+	}
 	late, _ := os.ReadFile(beat + ".late")
-	verdict := "TEST FLAW, or over before it could be looked at: the system says it runs, and it never stood still"
+	still, length := stoodStill(string(late), look), time.Duration(0)
+	if len(look) > 1 {
+		length = look[len(look)-1].at.Sub(look[0].at)
+	}
+	verdict := "UNEXPLAINED: the system says it runs now, and standstills don't account for the missing beats"
 	switch {
 	case paused && stopped:
 		verdict = "REAL FREEZE by the client"
@@ -74,7 +82,7 @@ func (r *rig) why(beat string) string {
 		verdict = "the client's log says it was paused, but the system says it runs"
 	case stopped:
 		verdict = "REAL FREEZE that the client's log does not own up to"
-	case len(late) > 0:
+	case length > 0 && length-still < 300*time.Millisecond: // no room left for three beats
 		verdict = "SLOW MACHINE: it stood still without being stopped"
 	}
 	load := ""
@@ -82,5 +90,5 @@ func (r *rig) why(beat string) string {
 		b, _ := exec.Command("uptime").Output()
 		load = "; " + strings.TrimSpace(string(b))
 	}
-	return fmt.Sprintf("%s [process %d; %s; in the client's pause log: %v; %d beats in the next 2 s; standstills: %q%s]", verdict, pid, state, paused, moved, late, load)
+	return fmt.Sprintf("%s [process %d; %s; in the client's pause log: %v; %s; the check took %s, %s of it at a standstill; beats seen: %s; all standstills: %q%s]", verdict, pid, state, paused, next, length, still, look, late, load)
 }

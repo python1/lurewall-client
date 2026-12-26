@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +73,7 @@ type rig struct {
 	a, b   string
 	n      int
 	helper func(*rig, string)
+	seen   map[string]beats // the last look at each heartbeat
 }
 
 func start(t *testing.T, mode string) *rig { return startWith(t, mode, nil) }
@@ -236,12 +236,6 @@ func (r *rig) run(name string, steps ...string) *prog {
 	return p
 }
 
-func beating(file string) bool {
-	read := func() int { b, _ := os.ReadFile(file); n, _ := strconv.Atoi(string(b)); return n }
-	a := read()
-	time.Sleep(900 * time.Millisecond)
-	return read() > a+2
-}
 func got(file string) string { b, _ := os.ReadFile(file + ".got"); return string(b) }
 
 func (r *rig) find(name string) *incident {
@@ -267,7 +261,7 @@ func TestDefaultOnlyAlerts(t *testing.T) {
 	}
 	p := r.run("claude", "shread="+r.a, "sleep=500", "shread="+r.b)
 	r.until("Claude Code", "alert")
-	if !beating(p.beat) {
+	if !r.beating(p.beat) {
 		t.Error("something was paused in alert-only mode: " + r.why(p.beat))
 	}
 }
@@ -281,13 +275,13 @@ func TestBlamesOnlyTheCulprit(t *testing.T) {
 			parent := r.run("work-app", "spawn="+r.named("neighbour")+"|"+friend,
 				"spawn="+r.named(c.file)+"|"+bad+"|sleep=600|shread="+r.a+"|sleep=600|shread="+r.b)
 			i := r.until(c.shown, "paused")
-			if beating(bad) {
+			if r.beating(bad) {
 				t.Error("the culprit is still running: " + r.why(bad))
 			}
-			if !beating(parent.beat) {
+			if !r.beating(parent.beat) {
 				t.Error("the innocent parent was frozen: " + r.why(parent.beat))
 			}
-			if !beating(friend) {
+			if !r.beating(friend) {
 				t.Error("the innocent neighbour was frozen: " + r.why(friend))
 			}
 			if len(r.state().Incidents) != 1 {
@@ -305,7 +299,7 @@ func TestBlamesOnlyTheCulprit(t *testing.T) {
 			if err := r.do("resume", i.ID, ""); err != nil {
 				t.Fatal(err)
 			}
-			if !beating(bad) {
+			if !r.beating(bad) {
 				t.Error("resume did not work: " + r.why(bad))
 			}
 		})
@@ -332,7 +326,7 @@ func TestOneDecoyNeverPauses(t *testing.T) {
 	r.until("curious", "watching")
 	r.until("other", "watching")
 	time.Sleep(2 * time.Second)
-	if !beating(p.beat) || !beating(q.beat) || r.find("curious").Status != "watching" {
+	if !r.beating(p.beat) || !r.beating(q.beat) || r.find("curious").Status != "watching" {
 		t.Error("one decoy was enough to pause")
 	}
 }
@@ -373,7 +367,7 @@ func TestAgentsOwnServiceDoesNotCount(t *testing.T) {
 	p := r.run("codex", "read="+r.a, "sleep=800", "connect="+l)
 	r.until("Codex", "watching")
 	time.Sleep(3 * time.Second)
-	if !beating(p.beat) || r.find("Codex").Status != "watching" {
+	if !r.beating(p.beat) || r.find("Codex").Status != "watching" {
 		t.Error("an agent's own connection was treated as hostile")
 	}
 }
@@ -383,13 +377,13 @@ func TestNeverPauseList(t *testing.T) {
 	for _, n := range []string{"explorer", "MsMpEng", "Finder", "falcon-sensor"} {
 		p := r.run(n, "read="+r.a, "sleep=300", "read="+r.b)
 		i := r.until(n, "alert")
-		if !beating(p.beat) {
+		if !r.beating(p.beat) {
 			t.Errorf("%s was paused: %s", n, r.why(p.beat))
 		}
 		if r.loggedPause(p.beat) {
 			t.Errorf("the client's own log says it paused %s", n)
 		}
-		if r.do("kill", i.ID, "") == nil || !beating(p.beat) {
+		if r.do("kill", i.ID, "") == nil || !r.beating(p.beat) {
 			t.Errorf("%s could be stopped", n)
 		}
 	}
@@ -397,13 +391,13 @@ func TestNeverPauseList(t *testing.T) {
 	kid := r.out()
 	p := r.run("dropper", "spawn="+r.named("csrss")+"|"+kid, "sleep=700", "read="+r.a, "sleep=300", "read="+r.b)
 	i := r.until("dropper", "paused")
-	if beating(p.beat) || !beating(kid) {
+	if r.beating(p.beat) || !r.beating(kid) {
 		t.Errorf("the never-pause list was not applied to child processes: parent %s; child %s", r.why(p.beat), r.why(kid))
 	}
 	if err := r.do("kill", i.ID, ""); err != nil {
 		t.Error(err)
 	}
-	if !beating(kid) {
+	if !r.beating(kid) {
 		t.Error("stopping the parent stopped a protected child: " + r.why(kid))
 	}
 }

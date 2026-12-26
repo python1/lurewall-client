@@ -30,7 +30,7 @@ func main() {
 			time.Sleep(80 * time.Millisecond)
 			if gap := time.Since(last); gap > 300*time.Millisecond { // for the verdict on a freeze
 				if f, err := os.OpenFile(out+".late", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-					fmt.Fprintf(f, "%s stood still for %s\n", time.Now().Format("15:04:05.000"), gap.Round(time.Millisecond))
+					fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339Nano), gap) // it ended now, and lasted this long
 					f.Close()
 				}
 			}

@@ -47,7 +47,7 @@ func TestSignOutReleasesPaused(t *testing.T) {
 				t.Error("the client stands in the way of signing out")
 			}
 			send(end, 0) // called off: nothing may change
-			if beating(p.beat) || r.find("frozen").Status != "paused" {
+			if r.beating(p.beat) || r.find("frozen").Status != "paused" {
 				t.Error("a cancelled sign-out released the program")
 			}
 			if send(query, 0) != 1 {
@@ -59,7 +59,7 @@ func TestSignOutReleasesPaused(t *testing.T) {
 			r.client.Process.Kill()
 			t.Logf("answered in %s", time.Since(from).Round(time.Millisecond))
 			r.client.Wait()
-			if !beating(p.beat) {
+			if !r.beating(p.beat) {
 				t.Error("signing out left a program frozen")
 			}
 			if _, err := os.Lstat(r.a); err == nil {
