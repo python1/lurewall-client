@@ -39,7 +39,10 @@ and outside this repository. There is no GitHub run to look at for these results
 
 - Live attack tests: 31 of 31 pass.
 - All eight repeated tests: 10 of 10 each, `TestFixNoOldPipesLeft` included.
-- A decoy on a real second disk was tested too. The unit test only simulates one.
+- A decoy on a separate filesystem passed, on Linux only: the home folder was on ext
+  and the project folder on tmpfs. It was not a physical second disk. The read was
+  reported, opening the old pipe beside the decoy got an answer, nothing hung, and
+  the old pipe was gone within 3 seconds. The unit test only simulates this case.
 
 ## The missing decoy of run 8
 
