@@ -8,23 +8,19 @@ run 52061946284 (kept private)
 | Unit and live tests, passed | 100 | 103 | 66 |
 | Failed | 0 | 0 | 0 |
 | Skipped | 0 | 0 | 4, they need a pipe or a stop signal |
-| Installing, opening, catching a read, uninstalling | no package | all 26 checks pass | see below |
+| Installing, opening, catching a read, uninstalling | no package | all 26 checks pass | all 27 checks pass, see below |
 
 Unit tests run in both builds, so many are counted twice.
 
-**Windows package.** In this run the first 15 checks passed: install, Start menu,
-opening with no second approval, catching a read, starting at login, and quitting.
-Then the check with a second person, who has no administrator rights, got stuck until
-the time limit. The likely cause is the test script, which waited for output the
-second client kept open. That is not proven. The script is changed, but has not run
-since. The uninstall checks come after that point, so they did not run here. All ten
-passed in the run before
-(run 52061227448 (kept private)),
-with the same Windows source code but without a second person's data to remove.
+**Windows package.** In this run it got stuck at the check with a second person, who has
+no administrator rights. The test script was at fault, not the client. With the script
+repaired and the same client source, all 27 checks passed in run
+52070650981 (kept private)
+(commit `a515314`). That includes a person without administrator rights using it with no
+approval, and uninstalling with two people's data to remove.
 
-**Ten in a row: not done for this version.** That job waits for all others to pass, so
-it was skipped. Two of the new tests, `TestPlainOnlyTheReadTimePutBack` and
-`TestPlainTampering`, passed ten out of ten on macOS, on an earlier commit.
+**Ten in a row, macOS.** In the same run all nine `TestPlain` tests, the ones for the
+ordinary-file decoys, passed ten out of ten. On Linux they ran once.
 
 **Malware that skips pipes** (`TestPlainCatchesPipeSkippers`, macOS): the version before
 this one failed the test. The malware took a real secret and nothing was reported. This
