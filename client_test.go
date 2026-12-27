@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,18 +194,5 @@ func TestNoPauseWithoutTwoSigns(t *testing.T) {
 	a.decide(two)
 	if one.Status != "watching" || two.Status != "watching" {
 		t.Error("acted on a single sign")
-	}
-}
-
-func TestNoPauseWithoutSignedIntent(t *testing.T) {
-	a := testApp(t)
-	a.log.Close()
-	in := &Incident{Status: "watching", Actor: Proc{PID: 1 << 30}, decoys: map[string]bool{"d": true}, signals: map[string]bool{"x": true}}
-	a.decide(in)
-	if in.Status != "watching" || in.Held != 0 || a.logNote == "" {
-		t.Errorf("status %s", in.Status)
-	}
-	if _, err := json.Marshal(in); err != nil {
-		t.Fatal(err)
 	}
 }

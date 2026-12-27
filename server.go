@@ -221,6 +221,9 @@ func (a *App) command(do, id, value string) error {
 	case "resume", "trust", "kill":
 		return a.act(id, do)
 	case "mode":
+		if !pausing {
+			return fmt.Errorf("this version only alerts")
+		}
 		if value != "protect" && value != "alert" {
 			return fmt.Errorf("unknown mode")
 		}
@@ -256,6 +259,15 @@ func (a *App) command(do, id, value string) error {
 		return enableDeepWatch(a)
 	case "test":
 		return a.runTest()
+	case "uninstall":
+		if runtime.GOOS == "windows" {
+			return fmt.Errorf("use Apps in Windows Settings")
+		}
+		if err := a.command("quit", "", ""); err != nil {
+			return err
+		}
+		a.leave.Store(true)
+		return nil
 	case "quit":
 		a.mu.Lock()
 		for _, in := range a.incidents {

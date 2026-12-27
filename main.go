@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.1.0-beta"
 
 const usage = `Lurewall Client ` + version + `
 
@@ -53,7 +53,9 @@ func main() {
 	var err error
 	switch cmd {
 	case "":
-		err = open()
+		if err = open(); err != nil && os.Getenv("LWC_QUIET") == "" {
+			showProblem(err.Error())
+		}
 	case "serve":
 		err = run()
 	case "stop":
@@ -64,6 +66,12 @@ func main() {
 		if len(os.Args) == 5 {
 			err = helperMain(os.Args[2], os.Args[3], os.Args[4])
 		}
+	case "service": // these three are run by the Windows installer, never by hand
+		err = serviceMain()
+	case "setup":
+		err = setup()
+	case "cleanup":
+		err = cleanup(len(os.Args) > 2 && os.Args[2] == "keep")
 	case "guard":
 		guard()
 	case "simulate":
@@ -119,16 +127,21 @@ func open() error {
 	if err != nil {
 		return err
 	}
+	if strings.Contains(exe, ".app/") { // from a disk image it would stop working when that is ejected
+		if exe, err = stableExe(); err != nil {
+			return err
+		}
+	}
 	if err := detach(exec.Command(exe, "serve")).Start(); err != nil {
 		return err
 	}
-	for i := 0; i < 80; i++ {
+	for i := 0; i < 200; i++ {
 		time.Sleep(100 * time.Millisecond)
 		if try() {
 			return nil
 		}
 	}
-	return fmt.Errorf("the client did not start; see %s", filepath.Join(dataDir(), "client.log"))
+	return fmt.Errorf("Lurewall Client did not start. Restart the computer and try again")
 }
 
 func stopRunning() error {
@@ -243,6 +256,8 @@ func run() error {
 	})
 	go a.serve(ln)
 	go a.checkDecoys()
+	go a.keepWatching()
+	go a.watchForRemoval()
 	go a.watchNetwork()
 	go a.watchForHang(10 * time.Second)
 	go sampleNetwork(a.quit)
@@ -282,6 +297,15 @@ func run() error {
 	_ = os.Remove(stateFile)
 	stopGuard()
 	close(done)
+	if a.leave.Load() {
+		if autostartOn() {
+			_ = setAutostart(false)
+		}
+		for _, p := range forget(dir) {
+			fmt.Fprintln(os.Stderr, p)
+		}
+		removeApp()
+	}
 	return nil
 }
 

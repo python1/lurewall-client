@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -88,6 +89,9 @@ func sensorNote(a *App) (string, string) {
 	if e, _ := a.helperErr.Load().(string); e != "" {
 		return "off", e
 	}
+	if a.service.Load() {
+		return "starting", "The decoys are placed. File watching starts in a few seconds."
+	}
 	return "off", "Decoys are placed, but reads can't be seen until you turn on file watching. Windows asks for administrator approval."
 }
 
@@ -107,6 +111,9 @@ func powershellEnv(extra ...string) []string {
 }
 
 func enableDeepWatch(a *App) error {
+	if a.service.Load() {
+		return a.startService()
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -142,6 +149,7 @@ $ErrorActionPreference='Stop'
 $fs='{0CCE921D-69AE-11D9-BED3-505054503030}'
 $pc='{0CCE922B-69AE-11D9-BED3-505054503030}'
 $auditpol=Join-Path $env:SystemRoot 'System32\auditpol.exe'
+$keep='HKLM:\SOFTWARE\Lurewall Client'
 function Had($g){
   $t=[IO.Path]::GetTempFileName(); Remove-Item -LiteralPath $t
   & $auditpol /backup /file:$t | Out-Null
@@ -164,7 +172,16 @@ try {
   try { $mine=$mutex.WaitOne(20000) }
   catch { if($_.Exception.GetBaseException() -is [Threading.AbandonedMutexException]){ $mine=$true } else { throw } }
   if(-not $mine){ throw 'Another copy of Lurewall Client is already using file watching.' }
-  $hadFs=Had $fs; $hadPc=Had $pc; $ready=$true
+  $hadFs=Had $fs; $hadPc=Had $pc
+  # Kept on disk until it is put back. If an earlier helper was killed, its record is the true one.
+  $old=Get-ItemProperty -LiteralPath $keep -ErrorAction SilentlyContinue
+  if($old){ $hadFs=[bool]$old.HadFileAudit; $hadPc=[bool]$old.HadProcessAudit }
+  else {
+    New-Item -Path $keep -Force | Out-Null
+    New-ItemProperty -LiteralPath $keep -Name HadFileAudit -PropertyType DWord -Value ([int]$hadFs) | Out-Null
+    New-ItemProperty -LiteralPath $keep -Name HadProcessAudit -PropertyType DWord -Value ([int]$hadPc) | Out-Null
+  }
+  $ready=$true
   & $auditpol /set /subcategory:$fs /success:enable | Out-Null
   if($LASTEXITCODE -ne 0){ throw 'Windows refused to turn on file auditing. A company policy may control it.' }
   & $auditpol /set /subcategory:$pc /success:enable | Out-Null
@@ -216,8 +233,23 @@ try {
 finally {
   if($ready -and -not $hadFs){ & $auditpol /set /subcategory:$fs /success:disable | Out-Null }
   if($ready -and -not $hadPc){ & $auditpol /set /subcategory:$pc /success:disable | Out-Null }
+  if($ready){ Remove-Item -LiteralPath $keep -Recurse -ErrorAction SilentlyContinue }
   if($mine){ $mutex.ReleaseMutex() }
 }
+`
+
+// auditRestore is for the uninstaller: if a helper was killed, its record is still there.
+const auditRestore = `
+$ErrorActionPreference='Stop'
+$keep='HKLM:\SOFTWARE\Lurewall Client'
+$auditpol=Join-Path $env:SystemRoot 'System32\auditpol.exe'
+$old=Get-ItemProperty -LiteralPath $keep -ErrorAction SilentlyContinue
+if($old){
+  if($old.HadFileAudit -eq 0){ & $auditpol /set /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' /success:disable | Out-Null }
+  if($old.HadProcessAudit -eq 0){ & $auditpol /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:disable | Out-Null }
+  Remove-Item -LiteralPath $keep -Recurse
+}
+exit 0
 `
 
 // runHelper is the elevated half. It holds no decisions: it only reports reads.
@@ -292,6 +324,9 @@ func runHelper(port, parent, code string) error {
 				var paths []string
 				_ = json.NewDecoder(res.Body).Decode(&paths)
 				res.Body.Close()
+				if decoysOnly {
+					paths = slices.DeleteFunc(paths, func(p string) bool { return !mayWatch(p) })
+				}
 				if now := strings.Join(paths, "\r\n"); now != prev && writeAtomic(list, []byte(now+"\r\n"), 0o600) == nil {
 					prev = now
 				}
@@ -300,10 +335,11 @@ func runHelper(port, parent, code string) error {
 		}
 		os.Remove(list)
 	}()
-	sc := bufio.NewScanner(out)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		if res, err := call("POST", "/api/helper", bytes.NewReader(sc.Bytes())); err == nil {
+	go func() { <-helperStop; os.Remove(list) }()
+	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 1<<20)
+	for lines.Scan() {
+		if res, err := call("POST", "/api/helper", bytes.NewReader(lines.Bytes())); err == nil {
 			res.Body.Close()
 		}
 	}
@@ -319,4 +355,4 @@ func runHelper(port, parent, code string) error {
 
 func helperMain(port, parent, code string) error { return runHelper(port, parent, code) }
 
-const sensorLimits = "On Windows this works after the fact. Windows records the read and this app sees the record a moment later, so the program already has the decoy's fake contents by then. Nothing is held back. If pausing is ever turned on, it can only stop what the program does next, and a fast program may finish first."
+const sensorLimits = "On Windows this works after the fact. Windows records the read and this app sees the record a moment later, so the program already has the decoy's fake contents by then. Nothing is held back."

@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 	}
 	bin = d
 	for out, pkg := range map[string]string{"lurewall-client": "..", "stub": "./stub"} {
-		if b, err := exec.Command("go", "build", "-o", exe(out), pkg).CombinedOutput(); err != nil {
+		if b, err := exec.Command("go", "build", "-tags", "pausetest", "-o", exe(out), pkg).CombinedOutput(); err != nil {
 			panic(string(b))
 		}
 	}
