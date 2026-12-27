@@ -26,6 +26,7 @@ import (
 // plainState is what the file looked like when we last set its times.
 type plainState struct {
 	atime, ctime, mtime, size int64
+	since                     int64 // when the file watch began
 	shared                    bool
 }
 
@@ -64,7 +65,7 @@ func identifyPlain(p string) (ident, error) {
 
 func stateOf(path string, st *syscall.Stat_t) plainState {
 	a, c, m := fileTimes(st)
-	return plainState{a, c, m, st.Size, sharesData(path)}
+	return plainState{atime: a, ctime: c, mtime: m, size: st.Size, shared: sharesData(path)}
 }
 
 // armLocked sets the times so that the next read shows. With try, it first reads
@@ -108,6 +109,7 @@ func (d *Decoy) armLocked(try bool) error {
 		if d.unwatch != nil {
 			d.unwatch()
 		}
+		d.base.since = time.Now().UnixNano()
 		d.touched, d.unwatch, err = watchAttrs(d.Path, d.id)
 		return err
 	}
@@ -162,7 +164,10 @@ func (s *DecoySet) lookPlain(d *Decoy) (seen plainSeen, problem string) {
 	now := stateOf(d.Path, &st)
 	seen.read = now.atime != d.base.atime
 	seen.copied = now.shared && !d.base.shared
-	seen.touched = now.ctime != d.base.ctime || d.touched()
+	// Some honest reads (mmap, rsync) make macOS report a change too. They leave the
+	// true time of the read, though. Only a time that is not new was set by somebody.
+	fresh := seen.read && now.atime >= d.base.since-int64(time.Second)
+	seen.touched = now.ctime != d.base.ctime || d.touched() && !fresh
 	if now.mtime != d.base.mtime || now.size != d.base.size {
 		return seen, d.failLocked("changed", nil)
 	}

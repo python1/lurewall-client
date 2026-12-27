@@ -43,6 +43,7 @@ func TestOrdinaryDecoyShowsWhatHappened(t *testing.T) {
 		name, script string
 		want         plainSeen
 	}
+	linux := runtime.GOOS != "darwin" // there the change time moves as well
 	steps := []step{
 		{"nothing", `true`, plainSeen{}},
 		{"listing it", `ls -la "$0"`, plainSeen{}},
@@ -51,8 +52,12 @@ func TestOrdinaryDecoyShowsWhatHappened(t *testing.T) {
 		{"one byte", `head -c 1 "$0"`, plainSeen{read: true}},
 		{"nothing after that", `true`, plainSeen{}},
 		{"other settings", `chmod 644 "$0"`, plainSeen{touched: true}},
-		{"a read time set by hand", `touch -a "$0"`, plainSeen{read: true, touched: true}},
-		{"a read after a time set by hand", `touch -a "$0"; cat "$0"`, plainSeen{read: true, touched: true}},
+		// macOS can't tell this from a read with mmap: both leave the present time.
+		// It is reported all the same, as a read.
+		{"the read time set to now", `touch -a "$0"`, plainSeen{read: true, touched: linux}},
+		{"mmap", `python3 -c 'import sys,mmap; f=open(sys.argv[1],"rb"); mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)[:]' "$0"`, plainSeen{read: true}},
+		{"a read, with the time set to another day", `cat "$0"; touch -a -t 202001010000 "$0"`, plainSeen{read: true, touched: true}},
+		{"a read after a time set by hand", `touch -a "$0"; cat "$0"`, plainSeen{read: true, touched: linux}},
 		{"a read, with only the read time put back", `python3 e2e/readback.py "$0"`, plainSeen{touched: true}},
 		{"and again", `python3 e2e/readback.py "$0"`, plainSeen{touched: true}},
 		{"nothing in the end", `true`, plainSeen{}},

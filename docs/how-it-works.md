@@ -73,7 +73,8 @@ They show **that** a decoy was read, never **who** read it:
 - A read time that was put back raises an alert. Usually that moves the file's
   change time too. If a program puts back only the read time, macOS leaves the change
   time alone, so the client also asks macOS to tell it when a decoy's times are set.
-  It can't say whether the file was read before that. A copy made by cloning (`cp -c`, `ditto`) reads nothing, but
+  It can't say whether the file was read before that. A read time set to the present
+  moment looks like a read, and is reported as one. A copy made by cloning (`cp -c`, `ditto`) reads nothing, but
   macOS marks the original, and the client looks for that mark.
 - A deleted, replaced or changed file raises an alert.
 

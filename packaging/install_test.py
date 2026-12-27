@@ -231,8 +231,9 @@ def windows():
         check("it starts by itself at login, with no approval", bool(wait(lambda: watching(c, 5), 60)))
 
     # A person without administrator rights, signed in beside the first one.
-    who, secret = "lwc-plain", "Aa1!" + secrets.token_hex(6)
-    run("net", "user", who, secret, "/add")
+    who, secret = "lwc-plain", "Aa1!" + secrets.token_hex(5)  # "net user" asks a question above 14 letters
+    r = run("net", "user", who, secret, "/add")
+    check("(a second account could be made for the test)", r.returncode == 0, r.stderr)
     public = pathlib.Path(os.environ["PUBLIC"])
     script, note = public / "lwc-go.cmd", public / "lwc-who.txt"
     script.write_text("@echo off\r\n" + f"set USERPROFILE=%SystemDrive%\\Users\\{who}\r\nset APPDATA=%SystemDrive%\\Users\\{who}\\AppData\\Roaming\r\nset LWC_QUIET=1\r\n"

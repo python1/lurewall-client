@@ -36,7 +36,7 @@ jobs:
       - run: go vet ./...
       - run: go test -v .
       - name: Unit tests of the build that can pause, for the live tests only
-        run: go test -tags pausetest .
+        run: go test -v -tags pausetest .
       - name: Unit tests with the race detector
         if: runner.os != 'Windows'
         run: go test -race . && go test -race -tags pausetest .
