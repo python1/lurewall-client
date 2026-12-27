@@ -110,6 +110,14 @@ client quits. If the service is killed, that happens at the next start or when
 uninstalling. Only one person on a computer can have file watching at a time.
 Without the installer, the client asks for approval at each start instead.
 
+The uninstaller runs as administrator, and any program of yours can change the data
+folder. So it does not trust what it finds there. It never follows a link or junction.
+It deletes a decoy only at the places where the client puts one: our exact names in
+that person's home folder, or `.env.backup` in a project folder, and only if the
+contents are what we wrote. In the data folder it deletes only files the client makes,
+by name. It checks and deletes each file through the same open file, so nothing can be
+swapped in between. Everything else stays, and it says so.
+
 ## Programs it will not stop
 
 You can stop a reported program with a button. The client refuses for system and

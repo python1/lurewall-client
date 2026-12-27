@@ -77,6 +77,6 @@ func showProblem(text string) {
 }
 
 func setup() error           { return nil }
-func cleanup(bool) error     { return nil }
+func cleanup(string) error   { return nil }
 func serviceMain() error     { return nil }
 func (a *App) keepWatching() {}

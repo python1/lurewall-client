@@ -8,7 +8,7 @@ on:
       systems:
         description: Which systems to test on
         type: choice
-        options: [all, macos-latest]
+        options: [all, macos-latest, windows-latest]
         default: all
       only:
         description: Repeat only these tests (a pattern; empty means all of the usual ones)
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.systems == 'macos-latest' && '["macos-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.systems == 'macos-latest' && '["macos-latest"]' || inputs.systems == 'windows-latest' && '["windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -92,7 +92,7 @@ jobs:
         run: go test -count=10 -timeout 16m -tags live -v -run "$TESTS" ./e2e
   # The finished packages, installed and removed on machines nobody used before.
   mac-app:
-    if: ${{ !inputs.gaps }}
+    if: ${{ !inputs.gaps && inputs.systems != 'windows-latest' }}
     runs-on: macos-latest
     timeout-minutes: 12
     steps:

@@ -90,9 +90,10 @@ SectionEnd
 
 Section Uninstall
   DetailPrint "Removing decoys and settings"
-  ExecWait '"$INSTDIR\lurewall-client.exe" cleanup' $0
-  ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "Something could not be removed. A decoy that was changed is left alone, in case it is yours now." /SD IDOK
+  ${If} ${Silent}
+    ExecWait '"$INSTDIR\lurewall-client.exe" cleanup'
+  ${Else} ; it shows what it left alone, and why
+    ExecWait '"$INSTDIR\lurewall-client.exe" cleanup show'
   ${EndIf}
   Delete "$SMPROGRAMS\Lurewall Client.lnk"
   Delete "$INSTDIR\lurewall-client.exe"

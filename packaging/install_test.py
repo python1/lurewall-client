@@ -297,6 +297,33 @@ def windows():
     check("uninstalled: my own file is untouched", mine.read_text() == "my own file")
     mine.unlink()
 
+    # Somebody prepared the data folder, so that the uninstaller deletes other files.
+    # It must not, and it must still remove the program.
+    victim = pathlib.Path(os.environ["SystemDrive"] + "\\lwc-victim")
+    victim.mkdir()
+    files = {victim / n: "important" for n in ("config.json", "signing.key", "events.jsonl", "credentials.bak", "important.txt")}
+    for f, text in files.items():
+        f.write_text(text)
+    crafted = json.dumps([{"path": str(f), "marks": ["important"], "dirs": [str(victim)]} for f in files])
+    for how in ("a crafted list", "a junction as the data folder"):
+        r = run(PACKAGE, "/S", timeout=180)
+        check(f"{how}: it installs again", r.returncode == 0 and exe.exists(), str(r.returncode))
+        if how == "a crafted list":
+            data.mkdir()
+            (data / "decoys.json").write_text(crafted)
+        else:
+            files[victim / "decoys.json"] = crafted
+            (victim / "decoys.json").write_text(crafted)
+            run("cmd", "/c", "mklink", "/J", data, victim)
+            check(f"{how}: (the junction is there)", (data / "important.txt").exists())
+        run(root / "uninstall.exe", "/S", timeout=180)
+        check(f"{how}: the program and the service are gone", bool(wait(lambda: not root.exists() and service() is None, 120)))
+        check(f"{how}: no other file was deleted", all(f.exists() and f.read_text() == t for f, t in files.items()), str(list(victim.glob("*"))))
+        if how == "a crafted list":
+            check(f"{how}: the data folder is gone", not data.exists())
+    os.rmdir(data)  # only the junction
+    shutil.rmtree(victim)
+
 
 (mac if MAC else windows)()
 faulthandler.cancel_dump_traceback_later()

@@ -71,7 +71,7 @@ func main() {
 	case "setup":
 		err = setup()
 	case "cleanup":
-		err = cleanup(len(os.Args) > 2 && os.Args[2] == "keep")
+		err = cleanup(strings.Join(os.Args[2:], " "))
 	case "guard":
 		guard()
 	case "simulate":

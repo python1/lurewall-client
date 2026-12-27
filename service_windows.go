@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,7 +76,7 @@ func stopHelper() { stopOnce.Do(func() { close(helperStop) }) }
 var decoysOnly bool
 
 func mayWatch(p string) bool {
-	if len(p) < 4 || p[1] != ':' || p[2] != '\\' || strings.ContainsAny(p[2:], ":/\r\n") || filepath.Clean(p) != p {
+	if !localPath(p) {
 		return false
 	}
 	l := strings.ToLower(p)
@@ -84,7 +85,7 @@ func mayWatch(p string) bool {
 			return true
 		}
 	}
-	return strings.HasSuffix(l, `\.env.backup`)
+	return strings.HasSuffix(l, `\`+projectDecoy)
 }
 
 // serviceMain is what Windows runs for the service.
@@ -175,20 +176,29 @@ func setup() error {
 
 // cleanup runs elevated, from the uninstaller. The person who approved it may not
 // be the one who used the client, so it looks at everyone's. With keep, before an
-// update, it only stops what is running.
-func cleanup(keep bool) error {
+// update, it only stops what is running. With show, it also says in a window what it
+// left alone.
+func cleanup(how string) error {
+	err := cleanupAll(how == "keep")
+	if err != nil && how == "show" {
+		showProblem("Lurewall Client is being removed, but this was left alone:\n\n" + err.Error())
+	}
+	return err
+}
+
+func cleanupAll(keep bool) error {
 	var problems []string
 	people := profiles()
-	data := func(home string) string { return filepath.Join(home, "AppData", "Roaming", "Lurewall Client") }
 	for _, home := range people {
-		if st, err := readState(data(home)); err == nil {
+		var st State
+		if b, err := readExact(filepath.Join(dataFolder(home), "running.json"), 1<<12); err == nil && json.Unmarshal(b, &st) == nil {
 			_ = ask(st, "POST", "/api/act", map[string]string{"do": "quit"}, nil)
 		}
 	}
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		left := 0
 		for _, home := range people {
-			if _, err := os.Stat(filepath.Join(data(home), "running.json")); err == nil {
+			if _, err := os.Lstat(filepath.Join(dataFolder(home), "running.json")); err == nil {
 				left++
 			}
 		}
@@ -222,10 +232,15 @@ func cleanup(keep bool) error {
 		problems = append(problems, "the audit settings could not be put back: "+firstLine(string(out)))
 	}
 	for sid, home := range people {
-		problems = append(problems, forget(data(home))...)
+		problems = append(problems, forgetPerson(home)...)
 		hive := `HKU\` + sid
 		if reg("query", hive) != nil { // not signed in now
 			hive = `HKU\LurewallClientCleanup`
+			f, err := openExact(filepath.Join(home, "NTUSER.DAT"), accessLook, shareAll, false)
+			if err != nil {
+				continue
+			}
+			f.Close()
 			if reg("load", hive, filepath.Join(home, "NTUSER.DAT")) != nil {
 				continue
 			}
@@ -237,10 +252,7 @@ func cleanup(keep bool) error {
 			_ = reg("unload", hive)
 		}
 	}
-	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, "\n"))
-	}
-	return nil
+	return inShort(problems)
 }
 
 // profiles lists the people with an account here: ID and home folder.

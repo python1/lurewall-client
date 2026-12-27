@@ -64,7 +64,8 @@ watching until you click **Quit**. Open the app again to see the window.
   the settings and the log. Dragging the app to the Trash while it is running does the
   same after a few seconds. If it was not running, open it and use the button.
 - **Windows:** open **Settings > Apps > Installed apps**, find Lurewall Client, and
-  choose **Uninstall**.
+  choose **Uninstall**. If something in the way is not clearly ours, it is left alone
+  and you are told.
 
 Want to keep the log? Copy it first. The folder is `~/Library/Application
 Support/Lurewall Client` on a Mac and `%APPDATA%\Lurewall Client` on Windows.
