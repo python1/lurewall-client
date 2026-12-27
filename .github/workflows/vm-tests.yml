@@ -35,9 +35,11 @@ jobs:
           cache: false
       - run: go vet ./...
       - run: go test -v .
+      - name: Unit tests of the build that can pause, for the live tests only
+        run: go test -tags pausetest .
       - name: Unit tests with the race detector
         if: runner.os != 'Windows'
-        run: go test -race .
+        run: go test -race . && go test -race -tags pausetest .
       # Runs whatever happened above, so a failed run still says why.
       - name: "macOS: who does the system say has a pipe open?"
         if: ${{ !cancelled() && runner.os == 'macOS' }}
@@ -78,39 +80,63 @@ jobs:
           LWC_DISPOSABLE: "yes"
           TESTS: ${{ inputs.only || matrix.tests }}
         run: go test -count=10 -timeout 18m -tags live -v -run "$TESTS" ./e2e
-  # Only for this pull request: main must miss malware that skips pipes.
-  old-client:
-    name: old-client (macos-latest)
-    if: github.event_name == 'workflow_dispatch' && inputs.systems == 'macos-latest'
+  # The finished packages, installed and removed on machines nobody used before.
+  mac-app:
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: It must fail on main as it was
+      - run: packaging/mac.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac
+          path: dist/
+          retention-days: 3
+      - name: Install, open, catch a read, uninstall
         env:
           LWC_DISPOSABLE: "yes"
-        run: |
-          git worktree add ../old 3d6cc143e7e9d5fa4bbc4b67d6f49c3d7c265eb0
-          cp -R e2e/. ../old/e2e/
-          cd ../old
-          go test -count=1 -timeout 8m -tags live -v -run '^TestPlainCatchesPipeSkippers$' ./e2e | tee ../old.log || true
-          grep -q '^--- FAIL: TestPlainCatchesPipeSkippers' ../old.log
-          grep -q 'the malware stole the real secret: true' ../old.log
-          grep -q 'timed out waiting for the malware that skips pipes to be reported' ../old.log
-      - name: The first version of this branch must miss a hidden read
+        run: python3 packaging/install_test.py dist/*.dmg
+  windows-installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+      - run: packaging/windows.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows
+          path: dist/
+          retention-days: 3
+  windows-app:
+    needs: windows-installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - name: Install, open, catch a read, uninstall
+        shell: bash
         env:
           LWC_DISPOSABLE: "yes"
-        run: |
-          git worktree add ../first a4d50df6c7cb8ab63ac0663c57224aabb2a26ee1
-          cp -R e2e/. ../first/e2e/
-          cd ../first
-          go test -count=1 -timeout 5m -tags live -v -run '^TestPlainOnlyTheReadTimePutBack$' ./e2e | tee ../first.log || true
-          grep -q '^--- FAIL: TestPlainOnlyTheReadTimePutBack' ../first.log
-          grep -q 'timed out waiting for the reset to be reported' ../first.log
+          PYTHONUTF8: "1"
+        run: python packaging/install_test.py dist/*.exe
