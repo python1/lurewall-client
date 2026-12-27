@@ -14,10 +14,15 @@ on:
         description: Repeat only these tests (a pattern; empty means all of the usual ones)
         type: string
         default: ""
+      gaps:
+        description: Only the Windows package and the repeats, not the rest again
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   live:
+    if: ${{ !inputs.gaps }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +57,7 @@ jobs:
   # These failures came and went, so one pass is not proof: ten in a row are.
   # Started by hand only, because it uses up a lot of the monthly allowance.
   repeat:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.gaps || (needs.live.result == 'success' && needs.mac-app.result == 'success' && needs.windows-app.result == 'success')) }}
     needs: [live, mac-app, windows-app] # no point in repeating what does not work once
     strategy:
       fail-fast: false
@@ -69,7 +74,7 @@ jobs:
           - os: macos-latest
             tests: ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,9 +89,10 @@ jobs:
         env:
           LWC_DISPOSABLE: "yes"
           TESTS: ${{ inputs.only || matrix.tests }}
-        run: go test -count=10 -timeout 18m -tags live -v -run "$TESTS" ./e2e
+        run: go test -count=10 -timeout 16m -tags live -v -run "$TESTS" ./e2e
   # The finished packages, installed and removed on machines nobody used before.
   mac-app:
+    if: ${{ !inputs.gaps }}
     runs-on: macos-latest
     timeout-minutes: 12
     steps:

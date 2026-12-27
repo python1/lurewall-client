@@ -4,7 +4,7 @@ opens it, has a decoy read, uninstalls it, and looks for anything left behind.
 
     LWC_DISPOSABLE=yes python3 packaging/install_test.py <file.dmg | setup.exe>
 """
-import json, os, pathlib, secrets, shutil, subprocess, sys, time, urllib.error, urllib.request
+import faulthandler, json, os, pathlib, secrets, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 if os.environ.get("LWC_DISPOSABLE") != "yes":
     sys.exit("refusing to run: this installs and removes programs. Use a machine you can throw away.")
@@ -21,8 +21,25 @@ def check(what, ok, detail=""):
     return ok
 
 
-def run(*a, **k):
-    return subprocess.run([str(x) for x in a], capture_output=True, text=True, errors="replace", timeout=k.pop("timeout", 90), **k)
+faulthandler.dump_traceback_later(600, exit=True)  # stuck: say where, and fail
+
+
+def run(*a, timeout=90, **k):
+    """The output goes through files. With pipes, a program that starts another one
+    which stays open would keep this waiting for ever."""
+    a = [str(x) for x in a]
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            code = subprocess.run(a, stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=timeout, **k).returncode
+        except subprocess.TimeoutExpired:
+            code = "timeout"
+            print("NOTE  gave up waiting for", a[0], flush=True)
+        read = lambda f: (f.seek(0), f.read().decode(errors="replace").replace("\r\n", "\n"))[1]
+        return subprocess.CompletedProcess(a, code, read(out), read(err))
+
+
+def begin(command):
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def wait(f, seconds=40):
@@ -227,7 +244,7 @@ def windows():
         c.do("quit")
         check("quitting removes every decoy", bool(wait(lambda: places(HOME) == before and not (data / "running.json").exists())), str(places(HOME) ^ before))
         check("quitting ends the service and puts the audit policy back", bool(wait(lambda: service() == "STOPPED" and audit() == policy, 60)), f"{service()} {audit()}")
-        subprocess.Popen(login)  # what signing in does
+        begin(login)  # what signing in does
         check("it starts by itself at login, with no approval", bool(wait(lambda: watching(c, 5), 60)))
 
     # A person without administrator rights, signed in beside the first one.
@@ -235,25 +252,35 @@ def windows():
     r = run("net", "user", who, secret, "/add")
     check("(a second account could be made for the test)", r.returncode == 0, r.stderr)
     public = pathlib.Path(os.environ["PUBLIC"])
-    script, note = public / "lwc-go.cmd", public / "lwc-who.txt"
+    script, note, said = public / "lwc-go.cmd", public / "lwc-who.txt", public / "lwc-said.txt"
     script.write_text("@echo off\r\n" + f"set USERPROFILE=%SystemDrive%\\Users\\{who}\r\nset APPDATA=%SystemDrive%\\Users\\{who}\\AppData\\Roaming\r\nset LWC_QUIET=1\r\n"
-                      + f'whoami /groups > "{note}"\r\n"{exe}" serve\r\n')
+                      + f'whoami /groups > "{note}"\r\n"{exe}" serve > "{said}" 2>&1\r\n')
     c.do("quit")  # only one person at a time can have file watching
     wait(lambda: not (data / "running.json").exists() and service() == "STOPPED", 60)
     start = ("$p=ConvertTo-SecureString $env:LWC_PW -AsPlainText -Force; $c=New-Object System.Management.Automation.PSCredential($env:LWC_WHO,$p); "
              "Start-Process -FilePath $env:ComSpec -ArgumentList @('/c',$env:LWC_GO) -Credential $c -LoadUserProfile -WorkingDirectory $env:PUBLIC")
-    # No captured output: the new client would hold it open, and this would wait for ever.
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", start], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "LWC_PW": secret, "LWC_WHO": who, "LWC_GO": str(script)})
+    ps = pathlib.Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0"
+    r = run(ps / "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", start,
+            env={**os.environ, "LWC_PW": secret, "LWC_WHO": who, "LWC_GO": str(script), "PSModulePath": str(ps / "Modules")})
     home2 = pathlib.Path(os.environ["SystemDrive"] + "\\Users") / who
     c2 = Client(home2 / "AppData/Roaming/Lurewall Client")
     ok = wait(lambda: watching(c2, 6), 90)
     groups = note.read_text(errors="replace") if note.exists() else ""
     check("someone without administrator rights can use it, with no approval", bool(ok) and "S-1-5-32-544" not in groups and "S-1-5-4" in groups, f"{r.returncode} {service()}")
+    if not ok:
+        print("NOTE  starting it said:", r.stdout, r.stderr)
+        print("NOTE  the client said:", said.read_text(errors="replace") if said.exists() else "nothing, it never started")
+        print("NOTE  groups:", groups)
+        try:
+            x = c2.state()
+            print("NOTE ", x["sensor"], x["sensorNote"], [(d["path"], d["armed"]) for d in x["decoys"]])
+        except (OSError, ValueError) as e:
+            print("NOTE  no answer:", e)
     if ok:
         run("cmd", "/c", "type", home2 / ".kube" / "config.bak")
         check("their decoys work too", bool(wait(lambda: [i for i in c2.state()["incidents"] if i["actor"]["pid"]])))
     if s:
-        subprocess.Popen(login)  # the first person is back as well, while the uninstaller runs
+        begin(login)  # the first person is back as well, while the uninstaller runs
         wait(lambda: len(c.state()["decoys"]) == 5)
 
     run(root / "uninstall.exe", "/S", timeout=180)
@@ -272,5 +299,6 @@ def windows():
 
 
 (mac if MAC else windows)()
+faulthandler.cancel_dump_traceback_later()
 print(f"\n{len(problems)} failed" if problems else "\nall passed")
 sys.exit(1 if problems else 0)
