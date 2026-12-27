@@ -236,8 +236,11 @@ func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string, at int64)
 	if in == nil {
 		return
 	}
-	if in.decoys[d.Path] {
-		return // the same decoy twice is still one decoy
+	if in.decoys[d.Path] { // the same decoy twice is still one decoy
+		if !in.exempt && !in.Test { // but it counts again for the five minutes
+			a.cluster(fmt.Sprintf("%d/%d", in.Actor.PID, in.Actor.Start), in.Name, d.Path, time.Now())
+		}
+		return
 	}
 	d.Hits++
 	if fresh {

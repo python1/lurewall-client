@@ -52,6 +52,14 @@ func wakeWatcher(*Decoy) func() { return func() {} }
 
 func hold(string) func() { return func() {} }
 
+// Every decoy is an ordinary file here, and Windows itself records who reads it,
+// so there are none that are watched by their read time.
+type plainState struct{}
+
+func writePlain(string, []byte) error                    { return errNotOurs }
+func identifyPlain(string) (ident, error)                { return ident{}, errNotOurs }
+func (s *DecoySet) lookPlain(*Decoy) (plainSeen, string) { return plainSeen{}, "" }
+
 func (d *Decoy) renew() (bool, error) { return false, nil }
 
 // ident is one exact file, with the contents we gave it.

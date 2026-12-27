@@ -197,11 +197,12 @@ func (a *App) view() map[string]any {
 		Project bool   `json:"project"`
 		Hits    int    `json:"hits"`
 		Problem string `json:"problem"`
+		Plain   bool   `json:"plain"`
 	}
 	ds := []dv{}
 	for _, d := range a.decoys.all() {
 		armed, lost := d.status()
-		ds = append(ds, dv{d.ID, d.Kind, tilde(d.Path, a.home), armed && st == "ok", d.Project, d.Hits, lost})
+		ds = append(ds, dv{d.ID, d.Kind, tilde(d.Path, a.home), armed && st == "ok", d.Project, d.Hits, lost, d.Plain})
 	}
 	inc := []Incident{}
 	for i := len(a.incidents) - 1; i >= 0; i-- {

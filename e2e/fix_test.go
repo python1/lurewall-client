@@ -297,6 +297,7 @@ func TestFixGuardIsToldItsParent(t *testing.T) {
 
 func TestFixProjectDecoyCanBeRemoved(t *testing.T) {
 	r := start(t, "")
+	before := len(r.state().Decoys)
 	dir := filepath.Join(r.home, "work")
 	must(t, os.Mkdir(dir, 0o755))
 	must(t, r.do("project", "", dir))
@@ -308,7 +309,7 @@ func TestFixProjectDecoyCanBeRemoved(t *testing.T) {
 	if _, err := os.Lstat(file); err == nil {
 		t.Error("the decoy is still there")
 	}
-	if n := len(r.state().Decoys); n != 6 {
+	if n := len(r.state().Decoys); n != before || !win && n != 12 || win && n != 6 {
 		t.Errorf("%d decoys left", n)
 	}
 	if r.do("unproject", r.decoy(r.a).ID, "") == nil {

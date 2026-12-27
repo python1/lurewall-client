@@ -204,24 +204,33 @@ func run() error {
 	cleanManifest(dir) // leftovers from a crash or power cut
 	stopGuard := startGuard()
 	planted := []string{}
-	add := func(r recipe, base string, project bool) {
-		d, err := a.decoys.plant(r, base, project)
+	unwatched := []string{}
+	add := func(r recipe, base string, project, plain bool) {
+		d, err := a.decoys.plantAs(r, base, project, plain)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return
 		}
 		watchDecoy(a.decoys, d, a.onPipe, a.decoyLost)
 		planted = append(planted, d.Path)
+		if _, lost := d.status(); lost != "" && plain {
+			unwatched = append(unwatched, d.Path)
+		}
 	}
 	for _, r := range homeRecipes {
-		add(r, home, false)
+		add(r, home, false, false)
 	}
 	for _, p := range a.cfg.Projects {
 		if st, err := os.Stat(p); err == nil && st.IsDir() {
-			add(recipe{"Project secrets", ".env.backup", envBody}, p, true)
+			add(recipe{"Project secrets", ".env.backup", envBody}, p, true, false)
 		}
 	}
-	a.noteLogErr(a.log.Append("client_started", "", map[string]any{"version": version, "mode": a.cfg.Mode, "decoys": planted}))
+	if usePipes { // after the pipes, so the safe test still picks two of those
+		for _, r := range plainRecipes {
+			add(r, home, false, true)
+		}
+	}
+	a.noteLogErr(a.log.Append("client_started", "", map[string]any{"version": version, "mode": a.cfg.Mode, "decoys": planted, "not_watched": unwatched}))
 	a.restorePaused()
 	done := make(chan struct{})
 	watchSession(func() { // Windows is signing out; it allows about five seconds
@@ -256,7 +265,12 @@ func run() error {
 		a.stop()
 	case <-a.quit:
 	}
-	held := a.releaseAll() // first of all: nothing stays frozen behind us
+	held := a.releaseAll()             // first of all: nothing stays frozen behind us
+	for _, d := range a.decoys.all() { // a read in the last second still counts
+		if d.Plain {
+			a.checkPlain(d)
+		}
+	}
 	for _, p := range a.decoys.removeAll() {
 		fmt.Fprintln(os.Stderr, p)
 		a.noteLogErr(a.log.Append("decoy_left_behind", "", map[string]any{"problem": p}))
