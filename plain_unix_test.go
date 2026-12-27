@@ -82,7 +82,7 @@ func TestOrdinaryDecoyThatIsLost(t *testing.T) {
 	for script, want := range map[string]string{
 		`rm "$0"`:                        "removed",
 		`mv "$0" "$0.x"`:                 "removed",
-		`rm "$0"; echo mine > "$0"`:      "replaced",
+		`echo mine > "$0.n"; mv "$0.n" "$0"`:      "replaced",
 		`echo more >> "$0"`:              "changed",
 		`touch "$0"`:                     "changed",
 		`rm "$0"; ln -s /etc/hosts "$0"`: "replaced",
