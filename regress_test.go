@@ -28,14 +28,6 @@ func TestFixNeverPauseListUsesRealLocations(t *testing.T) {
 	}
 }
 
-func TestFixPausingIsLockedEverywhere(t *testing.T) {
-	for os, on := range pauseProven {
-		if on {
-			t.Errorf("pausing is unlocked on %s", os)
-		}
-	}
-}
-
 // Windows reuses process IDs. A record of a program that has exited can then
 // make two processes look like each other's parent, and the walk never ended.
 func TestParentWalkEnds(t *testing.T) {

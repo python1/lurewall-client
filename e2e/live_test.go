@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 	}
 	bin = d
 	for out, pkg := range map[string]string{"lurewall-client": "..", "stub": "./stub"} {
-		if b, err := exec.Command("go", "build", "-o", exe(out), pkg).CombinedOutput(); err != nil {
+		if b, err := exec.Command("go", "build", "-tags", "pausetest", "-o", exe(out), pkg).CombinedOutput(); err != nil {
 			panic(string(b))
 		}
 	}
@@ -80,7 +80,10 @@ func start(t *testing.T, mode string) *rig { return startWith(t, mode, nil) }
 
 // startWith lets a test start the Windows helper its own way.
 func startWith(t *testing.T, mode string, helper func(*rig, string)) *rig {
-	home := t.TempDir()
+	return startIn(t, t.TempDir(), mode, helper)
+}
+
+func startIn(t *testing.T, home, mode string, helper func(*rig, string)) *rig {
 	r := &rig{t: t, home: home, a: filepath.Join(home, ".aws", "credentials.bak"), b: filepath.Join(home, ".npmrc.bak"), helper: helper}
 	r.env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "LWC_DATA="+filepath.Join(home, "data"), "LWC_QUIET=1", "LWC_PAUSE_TEST=1")
 	t.Cleanup(r.stopEverything) // set first, so a failed start is cleaned up too
@@ -135,7 +138,7 @@ type info struct {
 }
 type decoy struct {
 	ID, Path, Problem string
-	Armed             bool
+	Armed, Plain      bool
 	Hits              int
 }
 type view struct {

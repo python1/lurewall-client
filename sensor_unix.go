@@ -95,6 +95,10 @@ type watcher struct {
 }
 
 func watchDecoy(s *DecoySet, d *Decoy, onRead func(*Decoy, []int), onLost func(*Decoy, string)) {
+	if d.Plain {
+		d.startPlain() // checkDecoys looks at it from then on
+		return
+	}
 	d.mu.Lock()
 	w := &watcher{s: s, d: d, gen: d.gen, limit: &bucket{burst: 5, every: 500 * time.Millisecond}, onRead: onRead, onLost: onLost}
 	d.armed = d.lost == ""
@@ -446,10 +450,14 @@ func (d *Decoy) renewLocked() (aside string, err error) {
 }
 
 func (d *Decoy) swapIn(aside string) error {
-	if err := makePipe(aside); err != nil {
+	make := makePipe
+	if d.Plain {
+		make = func(p string) error { return writePlain(p, d.body) }
+	}
+	if err := make(aside); err != nil {
 		return err
 	}
-	fresh, err := identify(aside)
+	fresh, err := d.look(aside)
 	if err != nil {
 		_ = os.Remove(aside)
 		return err
@@ -458,12 +466,12 @@ func (d *Decoy) swapIn(aside string) error {
 		_ = os.Remove(aside)
 		return err
 	}
-	if id, err := identify(aside); err != nil || !id.same(d.id) {
+	if id, err := d.look(aside); err != nil || !id.same(d.id) {
 		// Theirs was swapped in at the last instant: give it back untouched.
 		if err := swapFiles(aside, d.Path); err != nil {
 			return fmt.Errorf("%w: it is now %s (%v)", errMisplaced, aside, err)
 		}
-		if id, err := identify(aside); err == nil && id.same(fresh) {
+		if id, err := d.look(aside); err == nil && id.same(fresh) {
 			_ = os.Remove(aside)
 		}
 		return errNotOurs
@@ -477,7 +485,7 @@ func (d *Decoy) swapIn(aside string) error {
 func (d *Decoy) renew() (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if id, err := identify(d.Path); err != nil || !id.same(d.id) {
+	if id, err := d.look(d.Path); err != nil || !id.same(d.id) {
 		return false, nil
 	}
 	aside, err := d.renewLocked()
@@ -543,8 +551,8 @@ func tool(name string) string {
 }
 
 func sensorNote(*App) (state, text string) {
-	return "ok", "Every decoy identifies the exact process that opens it."
+	return "ok", "Every pipe decoy identifies the exact process that opens it. The ordinary files only show that somebody read them."
 }
 func enableDeepWatch(*App) error { return nil }
 
-const sensorLimits = "Each decoy is a named pipe, not an ordinary file. The program that opens it has to wait until this app answers, which is how the app sees who it is first. No administrator rights are needed. A careful attacker can tell: a file listing shows the decoy as a pipe with no size, and a program that only reads ordinary files will skip it and never be noticed. Alerts still hand over the fake contents."
+const sensorLimits = "Each decoy is a named pipe, not an ordinary file. The program that opens it has to wait until this app answers, which is how the app sees who it is first. No administrator rights are needed. A careful attacker can tell: a file listing shows the decoy as a pipe with no size, and a program that only reads ordinary files will skip it. For those there are ordinary files next to the pipes. The app sees that one was read, about a second later, but never by whom, so it says \"Unknown program\" and never pauses anything for it. It can't see a program that switches off its own read times first, a second read within the same second, or anything on a disk that does not record reads. A program that puts the read time back, or clones the file, is seen. A backup, a search tool or a preview that reads these files looks the same as a thief. Alerts still hand over the fake contents."

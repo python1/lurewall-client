@@ -4,14 +4,29 @@ name: vm-tests
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      systems:
+        description: Which systems to test on
+        type: choice
+        options: [all, macos-latest, windows-latest]
+        default: all
+      only:
+        description: Repeat only these tests (a pattern; empty means all of the usual ones)
+        type: string
+        default: ""
+      gaps:
+        description: Only the Windows package and the repeats, not the rest again
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   live:
+    if: ${{ !inputs.gaps }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.systems == 'macos-latest' && '["macos-latest"]' || inputs.systems == 'windows-latest' && '["windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -25,9 +40,11 @@ jobs:
           cache: false
       - run: go vet ./...
       - run: go test -v .
+      - name: Unit tests of the build that can pause, for the live tests only
+        run: go test -v -tags pausetest .
       - name: Unit tests with the race detector
         if: runner.os != 'Windows'
-        run: go test -race .
+        run: go test -race . && go test -race -tags pausetest .
       # Runs whatever happened above, so a failed run still says why.
       - name: "macOS: who does the system say has a pipe open?"
         if: ${{ !cancelled() && runner.os == 'macOS' }}
@@ -40,13 +57,24 @@ jobs:
   # These failures came and went, so one pass is not proof: ten in a row are.
   # Started by hand only, because it uses up a lot of the monthly allowance.
   repeat:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (inputs.gaps || (needs.live.result == 'success' && needs.mac-app.result == 'success' && needs.windows-app.result == 'success')) }}
+    needs: [live, mac-app, windows-app] # no point in repeating what does not work once
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.systems == 'macos-latest' && '["macos-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        tests:
+          - ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$
+          - ^TestPlain
+        exclude: # there are no ordinary decoys beside the pipes on Windows
+          - os: windows-latest
+            tests: ^TestPlain
+          # Mac minutes cost ten times as much. These passed ten out of ten there
+          # on 25 December 2026, and still run once in the job above.
+          - os: macos-latest
+            tests: ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +85,69 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Ten times each
+        shell: bash
         env:
           LWC_DISPOSABLE: "yes"
-        run: go test -count=10 -timeout 18m -tags live -v -run "^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$" ./e2e
+          TESTS: ${{ inputs.only || matrix.tests }}
+        run: go test -count=10 -timeout 16m -tags live -v -run "$TESTS" ./e2e
+  # The finished packages, installed and removed on machines nobody used before.
+  mac-app:
+    if: ${{ !inputs.gaps && inputs.systems != 'windows-latest' }}
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: packaging/mac.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac
+          path: dist/
+          retention-days: 3
+      - name: Install, open, catch a read, uninstall
+        env:
+          LWC_DISPOSABLE: "yes"
+        run: python3 packaging/install_test.py dist/*.dmg
+  windows-installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+      - run: packaging/windows.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows
+          path: dist/
+          retention-days: 3
+  windows-app:
+    needs: windows-installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - name: Install, open, catch a read, uninstall
+        shell: bash
+        env:
+          LWC_DISPOSABLE: "yes"
+          PYTHONUTF8: "1"
+        run: python packaging/install_test.py dist/*.exe

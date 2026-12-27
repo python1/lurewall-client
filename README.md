@@ -1,170 +1,76 @@
-# Lurewall Client
+# Lurewall Client 0.1.0 beta
 
-**Status: not released. Tested on GitHub-hosted virtual machines (Linux, macOS and
-Windows), never on a real desktop.** In the last full run there, on 25 December
-2026, everything passed on macOS and Windows. On Linux one new test failed because
-of a mistake in the test itself. With that corrected, every live test passed on
-Linux in a check run outside GitHub. A decoy on a separate filesystem (not a
-physical second disk) passed there too, on Linux only. Results are in
-`docs/test-report.md`. What is still untested is listed below.
+Lurewall Client puts **fake passwords and keys** on your computer, in the places
+thieves and rogue AI agents look first. No honest program needs them. When something
+reads one, you get an alert that says, where possible, which program it was.
 
-A desktop companion to [Lurewall](https://github.com/python1/lurewall) for macOS
-and Windows. Lurewall watches a website. This watches the computer you work on.
-It plants fake credentials where thieves and rogue AI agents look, and tells you
-which program went after them.
+It **only alerts**. It never stops, blocks or deletes anything by itself.
 
-Created by Paul Charydczak. License: AGPL-3.0-only.
+This is a beta. It was tested on fresh virtual machines, not yet on many real
+computers. Created by Paul Charydczak. License: AGPL-3.0-only.
 
-## What it does
+## Install on a Mac
 
-1. Plants decoys such as `~/.aws/credentials.bak` and `~/.ssh/id_ed25519_backup`.
-   It never overwrites a file, never uses a path a real tool reads, and removes
-   every decoy when you quit.
-2. One decoy read opens a warning. It never does more than that.
-3. A second sign raises an alert: a second decoy, or a new outside connection.
-   Different programs reading different decoys within five minutes raise one
-   combined alert. That one never pauses anything.
-4. Every decision goes into a signed, chained log in Lurewall's format. If
-   anything is ever paused, the log names each process, with its ID and start time.
+Needs macOS 12 or later, on Apple silicon or Intel.
 
-**Alert-only is the default. Nothing is paused.** Pausing is opt-in, and today it
-is locked off on every system. Linux is only a test platform.
+1. Open `Lurewall-Client-0.1.0-beta.dmg` and drag **Lurewall Client** onto
+   **Applications**.
+2. Open it from Applications. The first time, macOS says it can't check the app,
+   because it is not registered with Apple. Click **Done**.
+3. Open **System Settings > Privacy & Security**, scroll down, and click **Open
+   Anyway** next to Lurewall Client. You only do this once.
 
-If a decoy is deleted or replaced, you get an alert and it shows as not watched.
-The client leaves whatever is there alone. You can put a missing decoy back, and
-you can remove the decoy of a project folder.
+## Install on Windows
 
-If pausing is ever unlocked: paused programs are written to disk before they are
-frozen, let go when the client is shut down, and shown again after a crash.
+Needs 64-bit Windows 10 or 11.
 
-## How the Mac version sees a read before the data goes out
+1. Open `Lurewall-Client-0.1.0-beta-setup.exe`.
+2. Windows may say "Windows protected your PC", because the maker is not registered
+   with Microsoft. Click **More info**, then **Run anyway**.
+3. Windows asks for administrator approval. This is the only time.
+4. Leave "Open Lurewall Client" ticked at the end. Later, open it from the Start menu.
 
-A decoy on macOS is a *named pipe*, not an ordinary file. When a program opens a
-pipe to read it, the system makes it wait until something writes to the other
-end. The client is on that other end. So:
+Only get past these warnings if the file came from someone you trust.
 
-1. The program opens the decoy and waits.
-2. The client asks macOS which process has the pipe open.
-3. It applies the rule. In alert-only mode it records the read. With pausing on,
-   and a second sign present, it freezes the program here.
-4. Only then does it write the fake contents.
+## Using it
 
-It writes only to a pipe it made itself, and never follows a link. A program that
-reads over and over is made to wait, about two reads a second for each decoy.
+Its window opens in your browser. Close it whenever you like: the client keeps
+watching until you click **Quit**. Open the app again to see the window.
 
-This needs no administrator rights because the pipe belongs to you.
+- **Run a safe test** shows you what an alert looks like.
+- **Start when I log in** is off until you switch it on.
+- An alert is a reason to look, not proof. A backup or search program can set one off.
 
-**An attacker can detect it.**
+## What it catches
 
-- `ls -l` shows a `p` and a size of zero. Any check of the file type shows it.
-- A program that only reads ordinary files skips it, and **is never noticed**.
-  `grep -r` and `find -type f` may do this, and so may some real malware.
-- A program that opens it in non-blocking mode can leave before it is identified.
-  You get an alert that names nobody.
-- Reads by another user or by root may not be identified. The client keeps looking
-  for up to two seconds while anyone has the pipe open, then reports the read as
-  "Unknown program".
-- Deleting or moving a decoy is noticed within about a second, but not who did it.
+- A program that reads a fake password or key, usually with its name.
+- A program that reads two of them, or connects to the internet after reading one.
+- On a Mac, also programs that skip the main decoys and only read ordinary files, and
+  most tricks to hide that. Those alerts can't say which program it was.
+- Someone deleting, replacing or changing a decoy.
 
-If the client is killed, a small second process removes the pipes, because a
-leftover pipe would hang whatever reads it. After a power cut they stay until the
-client next starts.
+## What it can't do
 
-## Windows works after the fact
+- It does not stop a thief. By the time you get the alert, the program is still running.
+- It does not see a thief that goes straight to your real files and touches no decoy.
+- It is not an antivirus program. Keep the one you have.
+- Malware running under your account can shut it down.
+- It is off until you open it, unless you switch on starting at login.
+- On Windows, only one person at a time can use it on the same computer.
 
-**On Windows nothing is held back.** Decoys are ordinary files. With one
-administrator approval, the client turns on Windows' own file auditing for those
-files. Windows records a read, and the client sees the record a moment later. By
-then **the program already has the fake contents**. If pausing is ever unlocked,
-it can only stop what the program does next, and a fast program may finish first.
+## Remove it
 
-Turning on file watching changes the system audit policy (File System and
-Process Creation, success events). The previous setting is restored when the
-client quits. If the helper is killed, it is not. Without the approval, Windows
-reads are not seen at all. The approval may come from another administrator's
-account. Only one copy of the client on a computer can watch files at a time.
+- **Mac:** click **Uninstall** in its window. That removes the app, every fake file,
+  the settings and the log. Dragging the app to the Trash while it is running does the
+  same after a few seconds. If it was not running, open it and use the button.
+- **Windows:** open **Settings > Apps > Installed apps**, find Lurewall Client, and
+  choose **Uninstall**. If something in the way is not clearly ours, it is left alone
+  and you are told.
 
-## The never-pause list
+Want to keep the log? Copy it first. The folder is `~/Library/Application
+Support/Lurewall Client` on a Mac and `%APPDATA%\Lurewall Client` on Windows.
 
-Checked for every process immediately before it is paused or stopped, including
-the children of a hostile program:
+## More
 
-- Desktop and system processes: Finder, Dock, WindowServer, launchd, explorer,
-  csrss, lsass, dwm and others, plus anything under `/System`, `/usr/libexec`,
-  `/usr/sbin`, or the Windows folder. Shells and script hosts in the Windows
-  folder are the exception, since attackers borrow them.
-- Security software, terminals, code editors, and Mac apps in `/Applications`. A
-  Mac app kept anywhere else, such as `~/Applications`, is not on the list.
-- This client and everything it was started from.
-
-A match on name is enough, so **a hostile program that names itself `explorer`
-escapes the pause**. It is still reported. The full list is in `procs.go`.
-
-## Other limits
-
-- New connections are watched for one hour after a decoy read, and the incident
-  says when that ends. A connection shorter than about a tenth of a second can be
-  missed.
-- An AI agent's own connections are listed for information and never count
-  against it. An agent sending secrets out by itself looks the same.
-- On Windows, a connection opened in the last tenth of a second before the read
-  can be mistaken for a new one.
-- Repeated reads nobody can be named for are counted together, one incident a
-  minute for each decoy. Notifications are limited too, and say how many were
-  held back.
-- After five incidents in a minute for one program and one decoy, further copies
-  of it are watched but only counted, unless one shows a second sign.
-- On Windows, paused programs are let go at sign-out and shutdown. This is tested
-  by sending the client the messages Windows sends, not with a real sign-out.
-- After each read on macOS a fresh pipe takes the decoy's place, and the old one
-  goes to the client's own data folder in the same step. It is deleted there about
-  two seconds later. If the decoy is on another disk, the old pipe stays beside it
-  for those two seconds, where a file listing shows it. Whoever opens an old pipe
-  is reported and gets an answer.
-- If that exchange fails (a locked folder, a full disk, a filesystem that can't
-  swap files), the read is still reported, and you get an alert that the decoy
-  counts as not watched. The client keeps answering it as well as it can. "Try
-  again" renews it.
-- A decoy that was moved is reported as removed. The first read under its new name
-  is reported too, but later ones are not, and may hang.
-- It catches programs that go looking. A thief that goes straight to your real
-  keys touches no decoy and is not seen.
-- Malware running as you can kill the client, read its list of decoys, or rewrite
-  the log with the client's own key. Only a checkpoint copied to another machine
-  can prove a log was not rewritten.
-- A backup or search tool that reads two decoys looks the same as a thief.
-
-## Not tested yet
-
-- **A real approval prompt on Windows.** The helper works from a second
-  administrator's account, but no standard user has clicked "Turn on" and had
-  someone else approve the Windows prompt.
-- **A real Windows sign-out or shutdown.** The tests send the client the messages
-  Windows sends. Nobody has actually signed out.
-- **Notifications on a real desktop.** The live tests run with them switched off.
-  Only the limit on how many are shown has a unit test.
-- **The Windows helper's warning** when it can't read the Security log.
-
-**Unexplained:** in one macOS test run, two innocent programs seemed to stand
-still for a moment. The client had recorded an alert for one of them, not a pause.
-It has not been seen since, but the cause was never found, so it is not counted as
-fixed. It is one reason pausing stays locked.
-
-## Checking the log
-
-    lurewall verify --log events.jsonl --pubkey public.key --anchors checkpoint.json
-
-This is Lurewall's own command. `docs/test-report.md` has its output.
-
-## Tests
-
-    go test .                                        # safe anywhere
-    LWC_DISPOSABLE=yes go test -tags live -v ./e2e   # freezes programs
-
-The live tests refuse to run without that variable. **Only run them on a machine
-you can throw away.** The `vm-tests` workflow runs them on fresh GitHub-hosted
-Linux, macOS and Windows virtual machines. Repeating the least reliable ones ten
-times is a separate job that only runs when it is started by hand. It has read-only access and releases nothing.
-
-To unlock pausing on a system, its live tests must pass there, and
-`pauseProven` in `engine.go` is then changed in a reviewed pull request.
+[How it works and what it can miss](docs/how-it-works.md) and
+[test results](docs/test-report.md).

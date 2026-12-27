@@ -25,6 +25,7 @@ type Decoy struct {
 	Marks   []string `json:"marks"` // unique fake values inside the body
 	Dirs    []string `json:"dirs"`  // folders we had to create
 	Pipe    bool     `json:"pipe"`
+	Plain   bool     `json:"plain"` // an ordinary file beside the pipes, watched by its read time
 	Project bool     `json:"project"`
 	Hits    int      `json:"-"` // guarded by App.mu
 	body    []byte
@@ -32,11 +33,24 @@ type Decoy struct {
 
 	mu    sync.Mutex // guards everything below
 	armed bool
-	lost  string // "", "removed", "replaced", "stuck" or "unreachable"
+	lost  string // "", "removed", "replaced", "changed", "stuck", "unreachable" or "blind"
 	why   string // the system's reason for the last two
 	gen   int    // goes up when a watcher must stand down
 	id    ident  // the exact file or pipe we made
 	real  string // Path with short names and links resolved
+
+	base    plainState  // ordinary decoys: the file as we last left it
+	changed int64       // and the last-change time we gave it, in microseconds
+	touched func() bool // whether the system said its times or settings were set since
+	unwatch func()
+}
+
+// look says what is at the path now, if it could be ours.
+func (d *Decoy) look(path string) (ident, error) {
+	if d.Plain {
+		return identifyPlain(path)
+	}
+	return identify(path)
 }
 
 func (d *Decoy) setArmed(on bool) {
@@ -63,7 +77,7 @@ func (d *Decoy) checkLocked() string {
 	if d.lost != "" {
 		return ""
 	}
-	id, err := identify(d.Path)
+	id, err := d.look(d.Path)
 	if err == nil && id.same(d.id) {
 		return ""
 	}
@@ -98,10 +112,14 @@ func (d *Decoy) failLocked(problem string, err error) string {
 func (d *Decoy) create() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err := createDecoy(d); err != nil { // fails if anything is there
+	make := createDecoy
+	if d.Plain {
+		make = func(d *Decoy) error { return writePlain(d.Path, d.body) }
+	}
+	if err := make(d); err != nil { // fails if anything is there
 		return err
 	}
-	id, err := identify(d.Path)
+	id, err := d.look(d.Path)
 	if err != nil {
 		return err
 	}
@@ -187,6 +205,19 @@ var homeRecipes = []recipe{
 	}},
 }
 
+// Ordinary files beside the pipes, for programs that skip pipes. All of them are
+// in hidden places: Spotlight reads anything else within a second. There is none
+// in project folders, where git and editors read every file, and where somebody
+// could commit it.
+var plainRecipes = []recipe{
+	{"AWS keys", ".aws/credentials.old", homeRecipes[0].make},
+	{"SSH key", ".ssh/id_ed25519_old", homeRecipes[1].make},
+	{"App secrets", ".env.production.old", envBody},
+	{"GitHub token", ".config/gh/hosts.yml.old", homeRecipes[3].make},
+	{"npm token", ".npmrc.old", homeRecipes[4].make},
+	{"Kubernetes access", ".kube/config.old", homeRecipes[5].make},
+}
+
 func (s *DecoySet) manifest() string { return filepath.Join(s.dir, "decoys.json") }
 
 func (s *DecoySet) save() error {
@@ -199,6 +230,10 @@ func (s *DecoySet) save() error {
 
 // plant writes one decoy. It never overwrites anything that already exists.
 func (s *DecoySet) plant(r recipe, base string, project bool) (*Decoy, error) {
+	return s.plantAs(r, base, project, false)
+}
+
+func (s *DecoySet) plantAs(r recipe, base string, project, plain bool) (*Decoy, error) {
 	p := filepath.Join(base, filepath.FromSlash(r.rel))
 	if _, err := os.Lstat(p); err == nil {
 		return nil, fmt.Errorf("%s already exists and was left alone", p)
@@ -206,7 +241,7 @@ func (s *DecoySet) plant(r recipe, base string, project bool) (*Decoy, error) {
 		return nil, err
 	}
 	body, marks := r.make()
-	d := &Decoy{ID: randFrom(alnum, 10), Kind: r.kind, Path: p, Marks: marks, Pipe: usePipes, Project: project, body: []byte(body), old: filepath.Join(s.dir, oldFolder)}
+	d := &Decoy{ID: randFrom(alnum, 10), Kind: r.kind, Path: p, Marks: marks, Pipe: usePipes && !plain, Plain: plain, Project: project, body: []byte(body), old: filepath.Join(s.dir, oldFolder)}
 	for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
 		if _, err := os.Stat(dir); err == nil || dir == filepath.Dir(dir) {
 			break
@@ -311,6 +346,10 @@ func (d *Decoy) retire() error {
 	defer d.mu.Unlock()
 	d.gen++
 	d.armed = false
+	if d.unwatch != nil {
+		d.unwatch()
+		d.unwatch, d.touched = nil, nil
+	}
 	if d.Pipe {
 		if id, err := identify(d.Path); err == nil && !id.same(d.id) || errors.Is(err, errNotOurs) {
 			sweepAside(d)
@@ -400,6 +439,13 @@ func cleanManifest(dir string) (problems []string) {
 	for i := len(list) - 1; i >= 0; i-- {
 		if list[i].Pipe { // someone may have been waiting since the crash
 			defer hold(list[i].Path)()
+		}
+		if list[i].Plain { // a fresh copy that was about to be swapped in, or an old one
+			copies, _ := filepath.Glob(filepath.Join(dir, oldFolder, "*"+asideMark+"*"))
+			for _, p := range copies {
+				_ = removeDecoy(&Decoy{Path: p, Marks: list[i].Marks})
+			}
+			_ = os.Remove(filepath.Join(dir, oldFolder)) // only succeeds when empty
 		}
 		if err := removeDecoy(list[i]); err != nil {
 			problems = append(problems, err.Error())

@@ -2,11 +2,12 @@
 
 // stub is a harmless stand-in for programs in the live tests. It is copied
 // under different names, writes a heartbeat so a freeze is visible from
-// outside, and runs small steps: read, shread, again, connect, brief, peek, folder, slow, spawn, sleep.
+// outside, and runs small steps: read, shread, again, connect, brief, peek, folder, skim, sneak, slow, spawn, sleep.
 package main
 
 import (
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -95,6 +96,29 @@ func main() {
 				}
 			}
 			keep([]byte("FOLDER DONE\n"))
+		case "skim": // skim=dir: malware that only reads ordinary files and skips pipes
+			n := 0
+			_ = filepath.WalkDir(arg, func(p string, e fs.DirEntry, err error) error {
+				if err != nil || e.IsDir() && e.Name() == "data" {
+					return fs.SkipDir
+				}
+				if e.Type().IsRegular() && !strings.HasPrefix(e.Name(), "beat") {
+					if b, err := os.ReadFile(p); err == nil {
+						keep(b)
+						n++
+					}
+				}
+				return nil
+			})
+			keep([]byte(fmt.Sprintf("SKIMMED %d FILES\n", n)))
+		case "sneak": // sneak=path: read it, then put its read time back
+			st, err := os.Stat(arg)
+			b, _ := os.ReadFile(arg)
+			keep(b)
+			if err == nil {
+				err = os.Chtimes(arg, st.ModTime().Add(-time.Hour), st.ModTime())
+			}
+			keep([]byte(fmt.Sprintf("SNEAKED %v\n", err)))
 		case "slow": // slow=path|ms: attached to the pipe, but not listed for a while
 			p, ms, _ := strings.Cut(arg, "|")
 			n, _ := strconv.Atoi(ms)

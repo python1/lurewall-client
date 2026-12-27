@@ -1,4 +1,50 @@
-# Test report, 25 December 2026
+# Test report, 0.1.0 beta, 26 December 2026
+
+Commit `3dc1b55`, on fresh GitHub-hosted virtual machines:
+run 52061946284 (kept private)
+
+| | Linux | macOS | Windows Server 2025 |
+|---|---|---|---|
+| Unit and live tests, passed | 100 | 103 | 66 |
+| Failed | 0 | 0 | 0 |
+| Skipped | 0 | 0 | 4, they need a pipe or a stop signal |
+| Installing, opening, catching a read, uninstalling | no package | all 26 checks pass | all 27 checks pass, see below |
+
+Unit tests run in both builds, so many are counted twice.
+
+**Windows package.** In this run it got stuck at the check with a second person, who has
+no administrator rights. The test script was at fault, not the client. With the script
+repaired and the same client source, all 27 checks passed in run
+52070650981 (kept private)
+(commit `a515314`). That includes a person without administrator rights using it with no
+approval, and uninstalling with two people's data to remove.
+
+**Ten in a row, macOS.** In the same run all nine `TestPlain` tests, the ones for the
+ordinary-file decoys, passed ten out of ten. On Linux they ran once.
+
+**Windows uninstaller, fixed afterwards** (commit `7080459`, Windows only, run
+52074678834 (kept private)).
+It ran as administrator but trusted the decoy list and the data folder, so a prepared
+list or a junction could make it delete other files. Now it doesn't. All 76 unit and
+live tests passed, with the same 4 skipped. They include a crafted list, a junction as
+the data folder and a junction on a decoy's path. All 35 package checks passed. They
+now also run the real uninstaller against a crafted list and a junction.
+
+**Malware that skips pipes** (`TestPlainCatchesPipeSkippers`, macOS): the version before
+this one failed the test. The malware took a real secret and nothing was reported. This
+version reports it.
+
+**Found on the way and fixed:**
+
+- Putting back only the read time hid a read. Now it raises an alert.
+- The fix for that took honest reads with mmap or `rsync` for hidden ones. Now it
+  doesn't. The price: on macOS, a read time set to the present moment counts as a read,
+  not as tampering. One unit test expected more there and was changed.
+
+The live tests use a separate build that can pause. The package tests use the finished
+packages, where pausing does not exist.
+
+# Earlier report, 25 December 2026
 
 **Run 9 was not a full pass: a mistake in one new test made it fail every time on
 Linux. That is corrected, and the test then passed outside GitHub, see below.** Commit `48bc3bb`, on GitHub-hosted virtual machines:
@@ -31,6 +77,39 @@ Ten times each. Nine out of ten would count as a failure:
   found nothing wrong. The name is now `both-crash`. Nothing else in the code changed.
 - **macOS:** GitHub dropped the first try of the main job before it started, because
   no Mac was free. Only that job was run again.
+
+## Do read times show a read on macOS?
+
+Checked by a standalone program with fake files, on one Mac (macOS 27.2.1, APFS),
+ten tries each unless noted. The client itself was not run there.
+
+| | Result |
+|---|---|
+| **Noticed, 10 of 10** | `cat`, `grep -r`, `cp`, `cp -R`, `tar`, `rsync`, `ditto --noclone`, `zip`, `curl file://`, `base64`, `head -c 1`, `openssl`, Python (read, mmap, `shutil.copy`), Node (`readFile`, `copyFile`), Go, C (read, one byte, mmap, uncached, `copyfile`) |
+| **Missed, 0 of 10** | `cp -c`, plain `ditto` and a clone read later: these clone the file and read nothing. A program that first switches off its own read times: no trace at all |
+| Also missed | Apple's own file-copy function, which clones too (tried by hand) |
+| Only the first read shows | until the file is set up again, which the client does |
+| **Set off without a thief** | Quick Look, the `file` command, and Spotlight for visible files in visible folders. Spotlight left hidden files and folders alone |
+| Quiet | `ls -la`, `stat`, `find`, `du`, `mdls`, `xattr -l`, `tmutil isexcluded`, opening without reading |
+| Other disks | HFS+ records reads. ExFAT does not |
+| Not tested | a copy made in Finder (the tries timed out), a real Time Machine backup (no backup disk), other companies' antivirus (none installed) |
+
+Cloning is still caught, because macOS leaves a mark on the original.
+
+**Putting the read time back. The first answer here was wrong.** The first check
+found that the change time gave it away 10 times out of 10. It had only tried
+setting the read time together with the last-change time. A failing unit test in the
+first GitHub run led to a second check:
+
+| How the read time was put back | Change time moved | Kernel file watch reported it |
+|---|---|---|
+| Together with the last-change time | 10 of 10 | 10 of 10 |
+| Only the read time (`utimensat`) | **0 of 10** | 10 of 10 |
+| Only the read time (`setattrlist`) | **0 of 10** | 10 of 10 |
+| `touch -a -t` | **0 of 10** | 10 of 10 |
+
+So the client now uses that file watch as well. It needs no administrator, and
+stayed silent for reading, listing, opening and cloning.
 
 ## Checked outside GitHub
 

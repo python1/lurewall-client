@@ -197,11 +197,12 @@ func (a *App) view() map[string]any {
 		Project bool   `json:"project"`
 		Hits    int    `json:"hits"`
 		Problem string `json:"problem"`
+		Plain   bool   `json:"plain"`
 	}
 	ds := []dv{}
 	for _, d := range a.decoys.all() {
 		armed, lost := d.status()
-		ds = append(ds, dv{d.ID, d.Kind, tilde(d.Path, a.home), armed && st == "ok", d.Project, d.Hits, lost})
+		ds = append(ds, dv{d.ID, d.Kind, tilde(d.Path, a.home), armed && st == "ok", d.Project, d.Hits, lost, d.Plain})
 	}
 	inc := []Incident{}
 	for i := len(a.incidents) - 1; i >= 0; i-- {
@@ -220,6 +221,9 @@ func (a *App) command(do, id, value string) error {
 	case "resume", "trust", "kill":
 		return a.act(id, do)
 	case "mode":
+		if !pausing {
+			return fmt.Errorf("this version only alerts")
+		}
 		if value != "protect" && value != "alert" {
 			return fmt.Errorf("unknown mode")
 		}
@@ -255,6 +259,15 @@ func (a *App) command(do, id, value string) error {
 		return enableDeepWatch(a)
 	case "test":
 		return a.runTest()
+	case "uninstall":
+		if runtime.GOOS == "windows" {
+			return fmt.Errorf("use Apps in Windows Settings")
+		}
+		if err := a.command("quit", "", ""); err != nil {
+			return err
+		}
+		a.leave.Store(true)
+		return nil
 	case "quit":
 		a.mu.Lock()
 		for _, in := range a.incidents {

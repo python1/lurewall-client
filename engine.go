@@ -14,15 +14,6 @@ import (
 	"time"
 )
 
-// pauseProven lists the systems where pausing may be switched on. Everywhere
-// else it is locked off, whatever the settings say. Linux is only a test
-// platform, so it stays off. Add a system here only together with the live test
-// run that earned it.
-var pauseProven = map[string]bool{"linux": false, "darwin": false, "windows": false}
-
-// LWC_PAUSE_TEST exists so those tests can run in a disposable machine.
-func pauseAllowed() bool { return pauseProven[runtime.GOOS] || os.Getenv("LWC_PAUSE_TEST") == "1" }
-
 // The rule, carried over from Lurewall: touching a decoy never stops anything
 // by itself. A second, different sign must agree, and the decision must be on
 // disk, signed, before anything is paused.
@@ -88,6 +79,9 @@ type App struct {
 	combined   *Incident
 	combinedAt time.Time
 	ignored    map[string]time.Time
+
+	leave   atomic.Bool // uninstalling: take everything along on the way out
+	service atomic.Bool // Windows: the installer set up file watching
 
 	helperSeen atomic.Int64
 	helperErr  atomic.Value
@@ -236,8 +230,11 @@ func (a *App) touch(d *Decoy, pid int, table map[int]Proc, via string, at int64)
 	if in == nil {
 		return
 	}
-	if in.decoys[d.Path] {
-		return // the same decoy twice is still one decoy
+	if in.decoys[d.Path] { // the same decoy twice is still one decoy
+		if !in.exempt && !in.Test { // but it counts again for the five minutes
+			a.cluster(fmt.Sprintf("%d/%d", in.Actor.PID, in.Actor.Start), in.Name, d.Path, time.Now())
+		}
+		return
 	}
 	d.Hits++
 	if fresh {
@@ -300,7 +297,7 @@ func (a *App) decide(in *Incident) {
 	if in.exempt || in.Status != "watching" || len(in.decoys) == 0 || len(in.signals) == 0 {
 		return
 	}
-	if in.Protected || a.cfg.Mode != "protect" || a.stopping {
+	if !pausing || in.Protected || a.cfg.Mode != "protect" || a.stopping {
 		why, body := "alert_only", "Alert-only mode: it was reported, not paused."
 		if in.Protected {
 			why, body = "never_pause_list", "It is on the never-pause list, so it was only reported."

@@ -31,12 +31,56 @@ func (a *App) checkDecoys() {
 		case <-time.After(time.Second):
 		}
 		for _, d := range a.decoys.all() {
-			if p := d.check(); p != "" {
+			if d.Plain {
+				a.checkPlain(d)
+			} else if p := d.check(); p != "" {
 				a.decoyLost(d, p)
 			}
 		}
 		a.flushRepeats(time.Now())
 	}
+}
+
+// plainSeen is what happened to an ordinary decoy since the last look.
+type plainSeen struct{ read, copied, touched bool }
+
+// checkPlain reports what the file's times show. They never show who it was.
+func (a *App) checkPlain(d *Decoy) {
+	seen, problem := a.decoys.lookPlain(d)
+	if seen != (plainSeen{}) {
+		a.plainRead(d, seen, time.Now())
+	}
+	if problem != "" {
+		a.decoyLost(d, problem)
+	}
+}
+
+func (a *App) plainRead(d *Decoy, seen plainSeen, at time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	in := &Incident{ID: randFrom(alnum, 8), Status: "unknown", Name: "Unknown program", Opened: now()}
+	key, what := "?"+d.Path, []string{}
+	if seen.read {
+		what = append(what, "read")
+		in.step("decoy", "The ordinary decoy %s was read. This kind can't show which program it was.", tilde(d.Path, a.home))
+	}
+	if seen.copied {
+		what = append(what, "cloned")
+		in.step("decoy", "The ordinary decoy %s was copied by cloning, which does not count as a read. This kind can't show which program it was.", tilde(d.Path, a.home))
+	}
+	if seen.touched {
+		what = append(what, "times changed")
+		key, in.Status = "!"+d.Path, "alert"
+		in.step("signal", "Something changed the times or settings of %s. That can be done to hide a read.", tilde(d.Path, a.home))
+	}
+	d.Hits++
+	if a.crowd(key, d.Path, 1, in, at) {
+		return
+	}
+	a.addIncident(in)
+	a.noteLogErr(a.log.Append("plain_decoy_read", "", map[string]any{"decoy": d.Path, "kind": d.Kind, "incident": in.ID, "seen": what}))
+	go notify("A decoy was read", "It was an ordinary file, so nobody can say by which program.")
+	a.cluster(unnamed+in.ID, in.Name, d.Path, at)
 }
 
 func (a *App) decoyLost(d *Decoy, problem string) {
@@ -55,6 +99,8 @@ func (a *App) decoyLost(d *Decoy, problem string) {
 		if why != "" {
 			text += " Also, " + why + "."
 		}
+	case "changed":
+		text = fmt.Sprintf("The contents or the last-change time of the decoy %s were changed. It is not being watched any more, and this client can't tell who did it.", where)
 	case "stuck":
 		name, text = "Decoy can't be renewed", fmt.Sprintf("The decoy %s was read, and a fresh one could not be put in its place (%s). It counts as not watched. While this client runs it still tries to report who reads it.", where, why)
 	case "unreachable":
@@ -94,6 +140,9 @@ func (a *App) putBack(id string) error {
 
 func (a *App) watchAgain(d *Decoy) error {
 	watchDecoy(a.decoys, d, a.onPipe, a.decoyLost)
+	if _, lost := d.status(); lost == "blind" {
+		return errors.New("this disk does not record when a file is read, so this decoy can't be watched")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.noteLogErr(a.log.Append("decoy_planted", "", map[string]any{"decoy": d.Path, "kind": d.Kind}))
@@ -155,7 +204,11 @@ func (a *App) crowd(key, decoy string, limit int, in *Incident, at time.Time) bo
 		return false
 	}
 	r.extra++
-	text := Step{now(), "repeat", fmt.Sprintf("Read %s more within a minute", plural(r.extra, "time", "times"))}
+	verb := "Read"
+	if strings.HasPrefix(key, "!") {
+		verb = "Changed"
+	}
+	text := Step{now(), "repeat", fmt.Sprintf("%s %s more within a minute", verb, plural(r.extra, "time", "times"))}
 	for i, s := range r.in.Steps {
 		if s.Kind == "repeat" {
 			r.in.Steps[i] = text
@@ -180,7 +233,7 @@ func (a *App) unattributed(d *Decoy, at time.Time) {
 	a.addIncident(in)
 	a.noteLogErr(a.log.Append("decoy_read_unattributed", "", map[string]any{"decoy": d.Path, "kind": d.Kind, "incident": in.ID}))
 	go notify("A decoy was read", "The program closed before it could be identified.")
-	a.cluster("unknown "+in.ID, in.Name, d.Path, at)
+	a.cluster(unnamed+in.ID, in.Name, d.Path, at)
 }
 
 // speakUp shows and logs an incident that was only being counted. It was
@@ -221,6 +274,9 @@ type visit struct {
 	at               time.Time
 }
 
+// unnamed starts the key of a visit by a program that could not be identified.
+const unnamed = "unknown "
+
 // cluster raises one combined alert when different programs read different
 // decoys close together. It only ever alerts: no single program has shown two
 // signs, so there is nobody it would be fair to pause.
@@ -233,8 +289,9 @@ func (a *App) cluster(who, name, decoy string, at time.Time) {
 	}
 	a.visits = recent
 	pair := false
-	for _, v := range a.visits {
+	for i, v := range a.visits {
 		if v.who == who && v.decoy == decoy {
+			a.visits[i].at = at
 			return
 		}
 		pair = pair || v.who != who && v.decoy != decoy
@@ -252,12 +309,18 @@ func (a *App) cluster(who, name, decoy string, at time.Time) {
 		return
 	}
 	in := &Incident{ID: randFrom(alnum, 8), Status: "alert", Name: "Several programs", Opened: now()}
-	names, paths := map[string]bool{}, map[string]bool{}
+	names, paths, nameless := map[string]bool{}, map[string]bool{}, false
 	for _, v := range a.visits {
+		nameless = nameless || strings.HasPrefix(v.who, unnamed)
 		in.step("decoy", "%s", line(v))
 		names[v.name], paths[v.decoy] = true, true
 	}
-	in.step("signal", "Different programs read different decoys within five minutes. They may be working together. This is an alert only: nothing was paused for it.")
+	if nameless { // it could all be the same one
+		in.Name = "Several decoys were read"
+		in.step("signal", "Different decoys were read within five minutes, and not every program could be named. It may be one program or several. This is an alert only: nothing was paused for it.")
+	} else {
+		in.step("signal", "Different programs read different decoys within five minutes. They may be working together. This is an alert only: nothing was paused for it.")
+	}
 	a.combined, a.combinedAt = in, at
 	a.addIncident(in)
 	a.noteLogErr(a.log.Append("combined_alert", "", map[string]any{"incident": in.ID, "programs": keys(names), "decoys": keys(paths)}))
