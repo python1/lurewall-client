@@ -57,8 +57,8 @@ This needs no administrator rights because the pipe belongs to you.
 **An attacker can detect it.**
 
 - `ls -l` shows a `p` and a size of zero. Any check of the file type shows it.
-- A program that only reads ordinary files skips it, and **is never noticed**.
-  `grep -r` and `find -type f` may do this, and so may some real malware.
+- A program that only reads ordinary files skips it. `grep -r` may do this, and so
+  may some real malware. For those there are ordinary decoys, see below.
 - A program that opens it in non-blocking mode can leave before it is identified.
   You get an alert that names nobody.
 - Reads by another user or by root may not be identified. The client keeps looking
@@ -66,9 +66,44 @@ This needs no administrator rights because the pipe belongs to you.
   "Unknown program".
 - Deleting or moving a decoy is noticed within about a second, but not who did it.
 
-If the client is killed, a small second process removes the pipes, because a
+If the client is killed, a small second process removes the decoys, because a
 leftover pipe would hang whatever reads it. After a power cut they stay until the
 client next starts.
+
+## Ordinary files next to the pipes
+
+Some malware skips pipes. So on macOS there are also six ordinary decoy files, such
+as `~/.aws/credentials.old` and `~/.npmrc.old`. The client looks at them about once
+a second. It keeps each file's last-read time older than its last change, because
+then the system updates that time at the next read. No administrator rights needed.
+
+They show **that** a decoy was read, never **who** read it:
+
+- The incident says "Unknown program". The client never guesses a name, and never
+  pauses anything for it.
+- If another decoy is read within five minutes, by a named program or not, you get
+  one combined alert.
+- The program already has the fake contents by then.
+- A read time that was put back is noticed, because that moves the file's change
+  time. A copy made by cloning (`cp -c`, `ditto`) reads nothing, but
+  macOS marks the original, and the client looks for that mark.
+- A deleted, replaced or changed file raises an alert.
+
+**What they still can't see:**
+
+- A program that first switches off read times for itself. macOS allows that, and
+  it leaves no trace.
+- How often a file was read within the same second. That counts as one read.
+- Someone reading a clone later. Only the cloning itself is seen.
+- Anything on a disk that does not record reads, such as ExFAT. The client tests
+  this when it starts, and shows those decoys as not watched.
+- Project folders. They only get a pipe, because git and code editors read every
+  ordinary file there, and somebody could commit the decoy by accident.
+
+**What can set them off by mistake:** Quick Look, the `file` command, your own
+searches, and any backup or antivirus program that reads your hidden files. The
+files are marked to be left out of Time Machine. They are in hidden places, which
+Spotlight left alone when this was tried.
 
 ## Windows works after the fact
 
@@ -136,6 +171,8 @@ escapes the pause**. It is still reported. The full list is in `procs.go`.
 
 ## Not tested yet
 
+- **The ordinary decoys with a real Time Machine backup, a copy made in Finder, or
+  another company's antivirus program.**
 - **A real approval prompt on Windows.** The helper works from a second
   administrator's account, but no standard user has clicked "Turn on" and had
   someone else approve the Windows prompt.
