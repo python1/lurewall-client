@@ -43,8 +43,11 @@ func (r *rig) sh(script, arg string) {
 // before this one never saw it.
 func TestPlainCatchesPipeSkippers(t *testing.T) {
 	r := start(t, "protect")
+	// Something real to steal, so that not noticing it is a theft nobody saw.
+	must(t, os.WriteFile(r.old(".netrc"), []byte("password my-own-real-secret"), 0o600))
 	p := r.run("skimmer", "skim="+r.home)
 	r.wait("the malware that skips pipes to finish", func() bool { return strings.Contains(got(p.beat), "SKIMMED") })
+	t.Logf("the malware stole the real secret: %v", strings.Contains(got(p.beat), "my-own-real-secret"))
 	r.wait("the malware that skips pipes to be reported", func() bool { return r.find("Unknown program") != nil })
 	r.wait("the combined alert", func() bool { i := r.find("Several decoys were read"); return i != nil && i.Status == "alert" })
 	r.wait("every ordinary decoy to count its read", func() bool {
@@ -148,6 +151,11 @@ func TestPlainOrdinaryToolsAreSeen(t *testing.T) {
 			t.Errorf("%s: counted %d times", c, n-before)
 		}
 	}
+	for _, i := range r.state().Incidents {
+		if i.Status == "alert" {
+			t.Errorf("an ordinary read was taken for a hidden one: %+v", i)
+		}
+	}
 	if mac {
 		b, err := exec.Command("/usr/bin/tmutil", "isexcluded", file).CombinedOutput()
 		if err != nil || !strings.Contains(string(b), "[Excluded]") {
@@ -220,6 +228,34 @@ func TestPlainTampering(t *testing.T) {
 	if b, _ := os.ReadFile(env); string(b) != "my own file" {
 		t.Errorf("somebody's own file was touched: %q", b)
 	}
+}
+
+// The hardest one to see: only the read time is put back, exactly. On macOS that
+// does not even move the change time.
+func TestPlainOnlyTheReadTimePutBack(t *testing.T) {
+	r := start(t, "")
+	file := r.old(".aws/credentials.old")
+	for n := 1; n <= 3; n++ {
+		b, err := exec.Command("python3", "readback.py", file).CombinedOutput()
+		if err != nil {
+			t.Fatalf("the thief failed, so this proves nothing: %v %s", err, b)
+		}
+		t.Logf("read time put back exactly; %s", strings.TrimSpace(string(b)))
+		r.wait("the reset to be reported", func() bool {
+			for _, d := range r.plainOnes() {
+				if d.Path == file || strings.HasSuffix(d.Path, "credentials.old") {
+					return d.Hits >= n && d.Armed
+				}
+			}
+			return false
+		})
+	}
+	for _, i := range r.state().Incidents {
+		if i.Status == "alert" && strings.Contains(steps(&i), "changed the times or settings of ~/.aws/credentials.old") {
+			return
+		}
+	}
+	t.Errorf("no alert says so: %+v", r.state().Incidents)
 }
 
 // fakes lists every file that still holds one of our fake secrets.

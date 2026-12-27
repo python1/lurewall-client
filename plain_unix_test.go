@@ -53,6 +53,8 @@ func TestOrdinaryDecoyShowsWhatHappened(t *testing.T) {
 		{"other settings", `chmod 644 "$0"`, plainSeen{touched: true}},
 		{"a read time set by hand", `touch -a "$0"`, plainSeen{read: true, touched: true}},
 		{"a read after a time set by hand", `touch -a "$0"; cat "$0"`, plainSeen{read: true, touched: true}},
+		{"a read, with only the read time put back", `python3 e2e/readback.py "$0"`, plainSeen{touched: true}},
+		{"and again", `python3 e2e/readback.py "$0"`, plainSeen{touched: true}},
 		{"nothing in the end", `true`, plainSeen{}},
 	}
 	if runtime.GOOS == "darwin" {

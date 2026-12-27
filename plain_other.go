@@ -13,3 +13,8 @@ func fileTimes(st *syscall.Stat_t) (read, change, modified int64) {
 func sharesData(string) bool { return false }
 
 func keepOutOfBackups(string) {}
+
+// The change time shows every one of these on Linux, so nothing else is needed.
+func watchAttrs(string, ident) (func() bool, func(), error) {
+	return func() bool { return false }, func() {}, nil
+}

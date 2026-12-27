@@ -13,7 +13,7 @@ on:
       repeat:
         description: Tests to run ten times
         type: string
-        default: ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$
+        default: ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft|TestPlain.*)$
 permissions:
   contents: read
 jobs:
@@ -74,6 +74,7 @@ jobs:
         run: go test -count=10 -timeout 18m -tags live -v -run "$TESTS" ./e2e
   # Only for this pull request: main must miss malware that skips pipes.
   old-client:
+    name: old-client (macos-latest)
     if: github.event_name == 'workflow_dispatch' && inputs.systems == 'macos-latest'
     runs-on: macos-latest
     timeout-minutes: 10
@@ -95,4 +96,15 @@ jobs:
           cd ../old
           go test -count=1 -timeout 8m -tags live -v -run '^TestPlainCatchesPipeSkippers$' ./e2e | tee ../old.log || true
           grep -q '^--- FAIL: TestPlainCatchesPipeSkippers' ../old.log
+          grep -q 'the malware stole the real secret: true' ../old.log
           grep -q 'timed out waiting for the malware that skips pipes to be reported' ../old.log
+      - name: The first version of this branch must miss a hidden read
+        env:
+          LWC_DISPOSABLE: "yes"
+        run: |
+          git worktree add ../first a4d50df6c7cb8ab63ac0663c57224aabb2a26ee1
+          cp -R e2e/. ../first/e2e/
+          cd ../first
+          go test -count=1 -timeout 5m -tags live -v -run '^TestPlainOnlyTheReadTimePutBack$' ./e2e | tee ../first.log || true
+          grep -q '^--- FAIL: TestPlainOnlyTheReadTimePutBack' ../first.log
+          grep -q 'timed out waiting for the reset to be reported' ../first.log

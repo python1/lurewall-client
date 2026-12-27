@@ -47,3 +47,45 @@ func keepOutOfBackups(path string) {
 		_, _, _ = syscall.Syscall6(setxattr, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(&value[0])), uintptr(len(value)), 0, noFollow)
 	}
 }
+
+// watchAttrs asks the system to say when somebody sets the file's times or
+// settings. Reading, listing or cloning the file is not reported. It needs no
+// administrator.
+func watchAttrs(path string, id ident) (touched func() bool, stop func(), err error) {
+	const eventsOnly, noFollow = 0x8000, 0x100
+	none := func() {}
+	fd, err := syscall.Open(path, eventsOnly|noFollow|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, none, err
+	}
+	var st syscall.Stat_t
+	if err = syscall.Fstat(fd, &st); err == nil && !id.same(ident{uint64(st.Dev), uint64(st.Ino)}) {
+		err = errNotOurs
+	}
+	kq := -1
+	if err == nil {
+		kq, err = syscall.Kqueue()
+	}
+	if err == nil {
+		syscall.CloseOnExec(kq)
+		ev := []syscall.Kevent_t{{Fflags: syscall.NOTE_ATTRIB}}
+		syscall.SetKevent(&ev[0], fd, syscall.EVFILT_VNODE, syscall.EV_ADD|syscall.EV_CLEAR)
+		_, err = syscall.Kevent(kq, ev, nil, nil)
+	}
+	if err != nil {
+		if kq >= 0 {
+			syscall.Close(kq)
+		}
+		syscall.Close(fd)
+		return nil, none, err
+	}
+	touched = func() bool {
+		for {
+			n, err := syscall.Kevent(kq, nil, make([]syscall.Kevent_t, 1), &syscall.Timespec{})
+			if err != syscall.EINTR {
+				return n > 0 || err != nil // if it broke, say so; the next one is new
+			}
+		}
+	}
+	return touched, func() { syscall.Close(kq); syscall.Close(fd) }, nil
+}

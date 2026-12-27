@@ -39,8 +39,10 @@ type Decoy struct {
 	id    ident  // the exact file or pipe we made
 	real  string // Path with short names and links resolved
 
-	base    plainState // ordinary decoys: the file as we last left it
-	changed int64      // and the last-change time we gave it, in microseconds
+	base    plainState  // ordinary decoys: the file as we last left it
+	changed int64       // and the last-change time we gave it, in microseconds
+	touched func() bool // whether the system said its times or settings were set since
+	unwatch func()
 }
 
 // look says what is at the path now, if it could be ours.
@@ -344,6 +346,10 @@ func (d *Decoy) retire() error {
 	defer d.mu.Unlock()
 	d.gen++
 	d.armed = false
+	if d.unwatch != nil {
+		d.unwatch()
+		d.unwatch, d.touched = nil, nil
+	}
 	if d.Pipe {
 		if id, err := identify(d.Path); err == nil && !id.same(d.id) || errors.Is(err, errNotOurs) {
 			sweepAside(d)

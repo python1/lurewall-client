@@ -18,8 +18,10 @@ import (
 //
 // The system moves a file's last-read time when that is older than its last
 // change. So it is kept older, and any ordinary read moves it. Putting the time
-// back moves another one, the change time, which a program can't set. A copy made
-// by cloning reads nothing, but on macOS it leaves a mark on the original.
+// back moves another one, the change time, which a program can't set. macOS leaves
+// that one alone when only the read time is set, so there the system is also asked
+// to tell us (watchAttrs). A copy made by cloning reads nothing, but on macOS it
+// leaves a mark on the original.
 
 // plainState is what the file looked like when we last set its times.
 type plainState struct {
@@ -102,8 +104,18 @@ func (d *Decoy) armLocked(try bool) error {
 		}
 		return nil
 	}
-	if err := set(); err != nil || !try {
+	watch := func() (err error) { // a new one each time, so that our own changes don't count
+		if d.unwatch != nil {
+			d.unwatch()
+		}
+		d.touched, d.unwatch, err = watchAttrs(d.Path, d.id)
 		return err
+	}
+	if err := set(); err != nil {
+		return err
+	}
+	if !try {
+		return watch()
 	}
 	if err := readByte(f); err != nil {
 		return err
@@ -114,7 +126,10 @@ func (d *Decoy) armLocked(try bool) error {
 	if a, _, _ := fileTimes(&st); a == d.base.atime {
 		return errBlind
 	}
-	return set()
+	if err := set(); err != nil {
+		return err
+	}
+	return watch()
 }
 
 // startPlain starts watching an ordinary decoy, or marks it as not watched.
@@ -147,7 +162,7 @@ func (s *DecoySet) lookPlain(d *Decoy) (seen plainSeen, problem string) {
 	now := stateOf(d.Path, &st)
 	seen.read = now.atime != d.base.atime
 	seen.copied = now.shared && !d.base.shared
-	seen.touched = now.ctime != d.base.ctime
+	seen.touched = now.ctime != d.base.ctime || d.touched()
 	if now.mtime != d.base.mtime || now.size != d.base.size {
 		return seen, d.failLocked("changed", nil)
 	}

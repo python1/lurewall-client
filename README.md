@@ -84,8 +84,10 @@ They show **that** a decoy was read, never **who** read it:
 - If another decoy is read within five minutes, by a named program or not, you get
   one combined alert.
 - The program already has the fake contents by then.
-- A read time that was put back is noticed, because that moves the file's change
-  time. A copy made by cloning (`cp -c`, `ditto`) reads nothing, but
+- A read time that was put back raises an alert. Usually that moves the file's
+  change time too. If a program puts back only the read time, macOS leaves the change
+  time alone, so the client also asks macOS to tell it when a decoy's times are set.
+  It can't say whether the file was read before that. A copy made by cloning (`cp -c`, `ditto`) reads nothing, but
   macOS marks the original, and the client looks for that mark.
 - A deleted, replaced or changed file raises an alert.
 
@@ -93,6 +95,8 @@ They show **that** a decoy was read, never **who** read it:
 
 - A program that first switches off read times for itself. macOS allows that, and
   it leaves no trace.
+- A read that is hidden again in the instant (well under a hundredth of a second)
+  in which the client is setting a decoy up again after another read.
 - How often a file was read within the same second. That counts as one read.
 - Someone reading a clone later. Only the cloning itself is seen.
 - Anything on a disk that does not record reads, such as ExFAT. The client tests
