@@ -1,4 +1,46 @@
-# Test report, 25 December 2026
+# Test report, 0.1.0 beta, 26 December 2026
+
+Commit `3dc1b55`, on fresh GitHub-hosted virtual machines:
+run 52061946284 (kept private)
+
+| | Linux | macOS | Windows Server 2025 |
+|---|---|---|---|
+| Unit and live tests, passed | 100 | 103 | 66 |
+| Failed | 0 | 0 | 0 |
+| Skipped | 0 | 0 | 4, they need a pipe or a stop signal |
+| Installing, opening, catching a read, uninstalling | no package | all 26 checks pass | see below |
+
+Unit tests run in both builds, so many are counted twice.
+
+**Windows package.** In this run the first 15 checks passed: install, Start menu,
+opening with no second approval, catching a read, starting at login, and quitting.
+Then the check with a second person, who has no administrator rights, got stuck until
+the time limit. The likely cause is the test script, which waited for output the
+second client kept open. That is not proven. The script is changed, but has not run
+since. The uninstall checks come after that point, so they did not run here. All ten
+passed in the run before
+(run 52061227448 (kept private)),
+with the same Windows source code but without a second person's data to remove.
+
+**Ten in a row: not done for this version.** That job waits for all others to pass, so
+it was skipped. Two of the new tests, `TestPlainOnlyTheReadTimePutBack` and
+`TestPlainTampering`, passed ten out of ten on macOS, on an earlier commit.
+
+**Malware that skips pipes** (`TestPlainCatchesPipeSkippers`, macOS): the version before
+this one failed the test. The malware took a real secret and nothing was reported. This
+version reports it.
+
+**Found on the way and fixed:**
+
+- Putting back only the read time hid a read. Now it raises an alert.
+- The fix for that took honest reads with mmap or `rsync` for hidden ones. Now it
+  doesn't. The price: on macOS, a read time set to the present moment counts as a read,
+  not as tampering. One unit test expected more there and was changed.
+
+The live tests use a separate build that can pause. The package tests use the finished
+packages, where pausing does not exist.
+
+# Earlier report, 25 December 2026
 
 **Run 9 was not a full pass: a mistake in one new test made it fail every time on
 Linux. That is corrected, and the test then passed outside GitHub, see below.** Commit `48bc3bb`, on GitHub-hosted virtual machines:

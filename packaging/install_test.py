@@ -242,12 +242,13 @@ def windows():
     wait(lambda: not (data / "running.json").exists() and service() == "STOPPED", 60)
     start = ("$p=ConvertTo-SecureString $env:LWC_PW -AsPlainText -Force; $c=New-Object System.Management.Automation.PSCredential($env:LWC_WHO,$p); "
              "Start-Process -FilePath $env:ComSpec -ArgumentList @('/c',$env:LWC_GO) -Credential $c -LoadUserProfile -WorkingDirectory $env:PUBLIC")
-    r = run("powershell", "-NoProfile", "-Command", start, env={**os.environ, "LWC_PW": secret, "LWC_WHO": who, "LWC_GO": str(script)})
+    # No captured output: the new client would hold it open, and this would wait for ever.
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", start], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, env={**os.environ, "LWC_PW": secret, "LWC_WHO": who, "LWC_GO": str(script)})
     home2 = pathlib.Path(os.environ["SystemDrive"] + "\\Users") / who
     c2 = Client(home2 / "AppData/Roaming/Lurewall Client")
     ok = wait(lambda: watching(c2, 6), 90)
     groups = note.read_text(errors="replace") if note.exists() else ""
-    check("someone without administrator rights can use it, with no approval", bool(ok) and "S-1-5-32-544" not in groups and "S-1-5-4" in groups, r.stderr + str(service()))
+    check("someone without administrator rights can use it, with no approval", bool(ok) and "S-1-5-32-544" not in groups and "S-1-5-4" in groups, f"{r.returncode} {service()}")
     if ok:
         run("cmd", "/c", "type", home2 / ".kube" / "config.bak")
         check("their decoys work too", bool(wait(lambda: [i for i in c2.state()["incidents"] if i["actor"]["pid"]])))

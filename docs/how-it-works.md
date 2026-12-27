@@ -152,6 +152,10 @@ reported. The full list is in `procs.go`.
 
 ## Not tested yet
 
+- **Someone without administrator rights using it on Windows.** The service is set up
+  to allow it, but the test for it got stuck and proved nothing.
+- **The two "unknown developer" warnings, clicked through by a person.**
+- **The Intel version on a real Intel Mac.** It starts on Apple silicon under Rosetta.
 - **The ordinary decoys with a real Time Machine backup, a copy made in Finder, or
   another company's antivirus program.**
 - **A real Windows sign-out or shutdown.** The tests send the client the messages
