@@ -10,10 +10,10 @@ on:
         type: choice
         options: [all, macos-latest]
         default: all
-      repeat:
-        description: Tests to run ten times
+      only:
+        description: Repeat only these tests (a pattern; empty means all of the usual ones)
         type: string
-        default: ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft|TestPlain.*)$
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -55,6 +55,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.systems == 'macos-latest' && '["macos-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        tests:
+          - ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$
+          - ^TestPlain
+        exclude: # there are no ordinary decoys beside the pipes on Windows
+          - os: windows-latest
+            tests: ^TestPlain
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -70,7 +76,7 @@ jobs:
         shell: bash
         env:
           LWC_DISPOSABLE: "yes"
-          TESTS: ${{ inputs.repeat }}
+          TESTS: ${{ inputs.only || matrix.tests }}
         run: go test -count=10 -timeout 18m -tags live -v -run "$TESTS" ./e2e
   # Only for this pull request: main must miss malware that skips pipes.
   old-client:

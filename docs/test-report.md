@@ -32,6 +32,39 @@ Ten times each. Nine out of ten would count as a failure:
 - **macOS:** GitHub dropped the first try of the main job before it started, because
   no Mac was free. Only that job was run again.
 
+## Do read times show a read on macOS?
+
+Checked by a standalone program with fake files, on one Mac (macOS 27.2.1, APFS),
+ten tries each unless noted. The client itself was not run there.
+
+| | Result |
+|---|---|
+| **Noticed, 10 of 10** | `cat`, `grep -r`, `cp`, `cp -R`, `tar`, `rsync`, `ditto --noclone`, `zip`, `curl file://`, `base64`, `head -c 1`, `openssl`, Python (read, mmap, `shutil.copy`), Node (`readFile`, `copyFile`), Go, C (read, one byte, mmap, uncached, `copyfile`) |
+| **Missed, 0 of 10** | `cp -c`, plain `ditto` and a clone read later: these clone the file and read nothing. A program that first switches off its own read times: no trace at all |
+| Also missed | Apple's own file-copy function, which clones too (tried by hand) |
+| Only the first read shows | until the file is set up again, which the client does |
+| **Set off without a thief** | Quick Look, the `file` command, and Spotlight for visible files in visible folders. Spotlight left hidden files and folders alone |
+| Quiet | `ls -la`, `stat`, `find`, `du`, `mdls`, `xattr -l`, `tmutil isexcluded`, opening without reading |
+| Other disks | HFS+ records reads. ExFAT does not |
+| Not tested | a copy made in Finder (the tries timed out), a real Time Machine backup (no backup disk), other companies' antivirus (none installed) |
+
+Cloning is still caught, because macOS leaves a mark on the original.
+
+**Putting the read time back. The first answer here was wrong.** The first check
+found that the change time gave it away 10 times out of 10. It had only tried
+setting the read time together with the last-change time. A failing unit test in the
+first GitHub run led to a second check:
+
+| How the read time was put back | Change time moved | Kernel file watch reported it |
+|---|---|---|
+| Together with the last-change time | 10 of 10 | 10 of 10 |
+| Only the read time (`utimensat`) | **0 of 10** | 10 of 10 |
+| Only the read time (`setattrlist`) | **0 of 10** | 10 of 10 |
+| `touch -a -t` | **0 of 10** | 10 of 10 |
+
+So the client now uses that file watch as well. It needs no administrator, and
+stayed silent for reading, listing, opening and cloning.
+
 ## Checked outside GitHub
 
 After that correction, the tests were run on Linux as a normal user, outside GitHub
