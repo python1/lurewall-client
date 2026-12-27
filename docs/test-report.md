@@ -22,6 +22,14 @@ approval, and uninstalling with two people's data to remove.
 **Ten in a row, macOS.** In the same run all nine `TestPlain` tests, the ones for the
 ordinary-file decoys, passed ten out of ten. On Linux they ran once.
 
+**Windows uninstaller, fixed afterwards** (commit `7080459`, Windows only, run
+52074678834 (kept private)).
+It ran as administrator but trusted the decoy list and the data folder, so a prepared
+list or a junction could make it delete other files. Now it doesn't. All 76 unit and
+live tests passed, with the same 4 skipped. They include a crafted list, a junction as
+the data folder and a junction on a decoy's path. All 35 package checks passed. They
+now also run the real uninstaller against a crafted list and a junction.
+
 **Malware that skips pipes** (`TestPlainCatchesPipeSkippers`, macOS): the version before
 this one failed the test. The malware took a real secret and nothing was reported. This
 version reports it.
