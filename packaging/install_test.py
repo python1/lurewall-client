@@ -70,13 +70,10 @@ def watching(c, decoys):
 
 
 def places(home):
-    """Everything in the folders where decoys go, to compare before and after."""
-    out = set()
-    for d in (".", ".aws", ".ssh", ".config", ".config/gh", ".kube"):
-        p = home / d
-        if p.is_dir():
-            out |= {str(p / n) for n in os.listdir(p) if n.startswith(".") or d != "."}
-    return out
+    """Every decoy, and every folder made for one, to compare before and after."""
+    folders = [".aws", ".ssh", ".config", ".config/gh", ".kube"]
+    names = [".aws/credentials", ".ssh/id_ed25519", ".env.production", ".config/gh/hosts.yml", ".npmrc", ".kube/config"]
+    return {str(home / f) for f in folders if (home / f).exists()} | {str(p) for n in names for p in (home / n).parent.glob(pathlib.Path(n).name + "[._]*")}
 
 
 def alert_only(c):

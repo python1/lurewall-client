@@ -53,6 +53,7 @@ jobs:
   # Started by hand only, because it uses up a lot of the monthly allowance.
   repeat:
     if: github.event_name == 'workflow_dispatch'
+    needs: [live, mac-app, windows-app] # no point in repeating what does not work once
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +64,10 @@ jobs:
         exclude: # there are no ordinary decoys beside the pipes on Windows
           - os: windows-latest
             tests: ^TestPlain
+          # Mac minutes cost ten times as much. These passed ten out of ten there
+          # on 25 December 2026, and still run once in the job above.
+          - os: macos-latest
+            tests: ^(TestBlamesOnlyTheCulprit|TestNeverPauseList|TestFixRepeatedReadsAreLimited|TestRepeatedOrdinaryReads|TestFixReadOnlyFolderIsReported|TestFixSlowReaderIsNamed|TestFixWholeFolderIsReported|TestFixNoOldPipesLeft)$
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
