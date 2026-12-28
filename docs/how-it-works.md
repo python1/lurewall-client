@@ -134,7 +134,8 @@ reported. The full list is in `procs.go`.
 - UDP counts too. If the program fixed the other end, the alert names it. If it did
   not, and always on Windows, the system only shows that the program opened a UDP
   port, so the alert says that and no more. Ports used to find devices nearby do not
-  count. A program that sends one packet and closes the port at once can be missed.
+  count, so a thief that sends from one of those without fixing the other end is not
+  noticed. A program that sends one packet and closes the port at once can be missed.
 - Connections inside your own computer do not count, because local AI tools and
   development servers make them all day. A thief that hands what it read to another
   program on your computer, which then sends it out, is not seen doing so.

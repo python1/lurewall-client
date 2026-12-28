@@ -2,7 +2,7 @@
 
 // stub is a harmless stand-in for programs in the live tests. It is copied
 // under different names, writes a heartbeat so a freeze is visible from
-// outside, and runs small steps: read, shread, again, connect, brief, peek, folder, skim, sneak, slow, spawn, sleep.
+// outside, and runs small steps: read, shread, again, connect, udp, udpany, brief, peek, folder, skim, sneak, slow, spawn, sleep.
 package main
 
 import (
