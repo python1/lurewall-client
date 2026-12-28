@@ -9,6 +9,7 @@ import (
 	"net"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -23,6 +24,11 @@ var (
 	pResume    = ntdll.NewProc("NtResumeProcess")
 	pTcpTable  = iphlpapi.NewProc("GetExtendedTcpTable")
 	pUdpTable  = iphlpapi.NewProc("GetExtendedUdpTable")
+	pUdp4Peers = iphlpapi.NewProc("InternalGetUdpTable2")
+	pUdp6Peers = iphlpapi.NewProc("InternalGetUdp6Table2")
+	pHeap      = kernel32.NewProc("GetProcessHeap")
+	pHeapSize  = kernel32.NewProc("HeapSize")
+	pHeapFree  = kernel32.NewProc("HeapFree")
 )
 
 const (
@@ -189,9 +195,44 @@ func allRemotes() map[int][]string {
 			}
 		}
 	}
-	parseUDPTable(netTable(pUdpTable, 2, 1), net.IPv4len, m) // UDP_TABLE_OWNER_PID
-	parseUDPTable(netTable(pUdpTable, 23, 1), net.IPv6len, m)
+	four, ok4 := udpPeers(pUdp4Peers)
+	six, ok6 := udpPeers(pUdp6Peers)
+	if ok4 && ok6 {
+		peersKnown.Store(true)
+	}
+	if peersKnown.Load() {
+		parseUDPTable2(four, net.IPv4len, m)
+		parseUDPTable2(six, net.IPv6len, m)
+	} else {
+		parseUDPTable(netTable(pUdpTable, 2, 1), net.IPv4len, m) // UDP_TABLE_OWNER_PID
+		parseUDPTable(netTable(pUdpTable, 23, 1), net.IPv6len, m)
+	}
 	return m
+}
+
+// peersKnown: this Windows can say what a UDP port is connected to. From then on
+// the older table is never used, not even when one look fails: it shows a port
+// connected inside this computer like any other, which would look like a new one.
+var peersKnown atomic.Bool
+
+// udpPeers asks for the table that also has the other ends. Microsoft does not
+// document the function, only the table (udpmib.h), so it may be missing.
+func udpPeers(call *syscall.LazyProc) ([]byte, bool) {
+	if call.Find() != nil {
+		return nil, false
+	}
+	heap, _, _ := pHeap.Call()
+	var table unsafe.Pointer
+	r, _, _ := call.Call(uintptr(unsafe.Pointer(&table)), heap, 0)
+	if table == nil {
+		return nil, false
+	}
+	defer pHeapFree.Call(heap, 0, uintptr(table))
+	size, _, _ := pHeapSize.Call(heap, 0, uintptr(table))
+	if r != 0 || size == ^uintptr(0) {
+		return nil, false
+	}
+	return append([]byte(nil), unsafe.Slice((*byte)(table), size)...), true
 }
 
 func netTable(call *syscall.LazyProc, family, class int) []byte {

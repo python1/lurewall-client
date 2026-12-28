@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,50 @@ func TestParseWindowsUDPTable(t *testing.T) {
 	}
 	parseUDPTable(four[:20], 4, m) // cut short: no crash
 	parseUDPTable(nil, 16, m)
+}
+
+func TestParseWindowsUDPTableWithOtherEnds(t *testing.T) {
+	type end struct {
+		ip   string
+		port uint16
+	}
+	table := func(alen int, rows ...[2]end) []byte {
+		b := binary.LittleEndian.AppendUint32(nil, uint32(len(rows)))
+		b = append(b, 0, 0, 0, 0)
+		for i, r := range rows {
+			row := make([]byte, map[int]int{4: 168, 16: 200}[alen])
+			ip := func(s string) []byte {
+				if p := net.ParseIP(s); alen == 4 {
+					return p.To4()
+				} else {
+					return p
+				}
+			}
+			port := map[int]int{4: 4, 16: 20}[alen]
+			copy(row, ip(r[0].ip))
+			binary.BigEndian.PutUint16(row[port:], r[0].port)
+			binary.LittleEndian.PutUint32(row[port+4:], uint32(i+1))
+			copy(row[map[int]int{4: 160, 16: 176}[alen]:], ip(r[1].ip))
+			binary.BigEndian.PutUint16(row[len(row)-4:], r[1].port)
+			b = append(b, row...)
+		}
+		return b
+	}
+	m := map[int][]string{}
+	four := table(4, [2]end{{"0.0.0.0", 50000}, {"0.0.0.0", 0}}, [2]end{{"0.0.0.0", 50001}, {"127.0.0.1", 9}}, [2]end{{"0.0.0.0", 50002}, {"8.8.8.8", 443}},
+		[2]end{{"127.0.0.1", 50003}, {"0.0.0.0", 0}}, [2]end{{"0.0.0.0", 50004}, {"239.255.255.250", 1900}})
+	parseUDPTable2(four, 4, m)
+	if got := fmt.Sprint(m); got != "map[1:[udp:50000] 3:[udp>8.8.8.8:443]]" {
+		t.Error(got)
+	}
+	m = map[int][]string{}
+	parseUDPTable2(table(16, [2]end{{"::", 50000}, {"::", 0}}, [2]end{{"::", 50001}, {"::1", 9}}, [2]end{{"::", 50002}, {"2001:db8::2", 443}},
+		[2]end{{"::", 50003}, {"::ffff:127.0.0.1", 9}}, [2]end{{"::", 50004}, {"::ffff:8.8.8.8", 53}}), 16, m)
+	if got := fmt.Sprint(m); got != "map[1:[udp:50000] 3:[udp>[2001:db8::2]:443] 5:[udp>8.8.8.8:53]]" {
+		t.Error(got)
+	}
+	parseUDPTable2(four[:100], 4, m) // cut short: no crash
+	parseUDPTable2(nil, 16, m)
 }
 
 func TestWentOutSaysOnlyWhatIsKnown(t *testing.T) {

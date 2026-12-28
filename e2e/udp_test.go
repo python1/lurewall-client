@@ -27,9 +27,12 @@ func TestUDPIsTheSecondSign(t *testing.T) {
 			r, to := start(t, ""), udpListener(t)
 			r.run("leaker", "read="+r.a, "sleep=800", how+"="+to+"|1500")
 			i := r.until("leaker", "alert")
-			want := "leaker then opened UDP port "
-			if how == "udp" && !win { // Windows never shows the other end
-				want = "leaker then connected out to " + to + " over UDP"
+			want := " then opened UDP port "
+			if how == "udp" {
+				want = " then connected out to " + to + " over UDP"
+			}
+			if want = "leaker" + want; win {
+				want = strings.Replace(want, "leaker", "leaker.exe", 1)
 			}
 			if strings.Join(i.Signals, ",") != "new_connection" || !strings.Contains(steps(i), want) {
 				t.Errorf("signals %v, steps %s", i.Signals, steps(i))

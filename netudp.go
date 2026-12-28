@@ -11,8 +11,8 @@ import (
 )
 
 // UDP has no connections as such. If a program fixes the other end, the system
-// can name it. If not (and always on Windows) only the local port is known: the
-// program can send, but nobody can say where to. The two are worded differently.
+// can name it. If not, only the local port is known: the program can send, but
+// nobody can say where to. The two are worded differently.
 const (
 	udpTo   = "udp>" // followed by the other end
 	udpFrom = "udp:" // followed by the local port
@@ -80,8 +80,37 @@ func parseLsof(out string) map[int][]string {
 	return m
 }
 
+// parseUDPTable2 adds the rows of a Windows MIB_UDPTABLE2 (alen 4) or
+// MIB_UDP6TABLE2 (alen 16) to m. These say what the other end is, if it is fixed.
+func parseUDPTable2(b []byte, alen int, m map[int][]string) {
+	row, port, to := 168, 4, 160
+	if alen == net.IPv6len {
+		row, port, to = 200, 20, 176
+	}
+	if len(b) < 8 {
+		return
+	}
+	n := int(binary.LittleEndian.Uint32(b))
+	for i := 0; i < n && 8+(i+1)*row <= len(b); i++ {
+		r := b[8+i*row:][:row]
+		at := func(ip, port int) string {
+			return net.JoinHostPort(net.IP(r[ip:ip+alen]).String(), fmt.Sprint(binary.BigEndian.Uint16(r[port:])))
+		}
+		e := ""
+		if far := row - 4; binary.BigEndian.Uint16(r[far:]) == 0 {
+			e = udpOpen(at(0, port))
+		} else if end := at(to, far); outside(end) {
+			e = udpTo + end
+		}
+		if e != "" {
+			pid := int(binary.LittleEndian.Uint32(r[port+4:]))
+			m[pid] = append(m[pid], e)
+		}
+	}
+}
+
 // parseUDPTable adds the rows of a Windows MIB_UDPTABLE_OWNER_PID (alen 4) or
-// MIB_UDP6TABLE_OWNER_PID (alen 16) to m.
+// MIB_UDP6TABLE_OWNER_PID (alen 16) to m. These never say what the other end is.
 func parseUDPTable(b []byte, alen int, m map[int][]string) {
 	row, port := 12, 4
 	if alen == net.IPv6len {
