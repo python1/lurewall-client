@@ -108,7 +108,7 @@ func outside(addr string) bool {
 		return false
 	}
 	ip := net.ParseIP(strings.Split(h, "%")[0])
-	return ip != nil && !ip.IsLoopback() && !ip.IsUnspecified()
+	return ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.Equal(net.IPv4bcast)
 }
 
 // Backup, search and antivirus readers that belong to the operating system.

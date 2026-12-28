@@ -22,6 +22,7 @@ var (
 	pSuspend   = ntdll.NewProc("NtSuspendProcess")
 	pResume    = ntdll.NewProc("NtResumeProcess")
 	pTcpTable  = iphlpapi.NewProc("GetExtendedTcpTable")
+	pUdpTable  = iphlpapi.NewProc("GetExtendedUdpTable")
 )
 
 const (
@@ -170,7 +171,7 @@ func allRemotes() map[int][]string {
 	for _, t := range []struct{ family, row, addr, port, pid, state, alen int }{
 		{2, 24, 12, 16, 20, 0, 4},      // MIB_TCPROW_OWNER_PID
 		{23, 56, 24, 44, 52, 48, 16}} { // MIB_TCP6ROW_OWNER_PID
-		b := tcpTable(t.family)
+		b := netTable(pTcpTable, t.family, 5) // TCP_TABLE_OWNER_PID_ALL
 		if len(b) < 4 {
 			continue
 		}
@@ -188,14 +189,16 @@ func allRemotes() map[int][]string {
 			}
 		}
 	}
+	parseUDPTable(netTable(pUdpTable, 2, 1), net.IPv4len, m) // UDP_TABLE_OWNER_PID
+	parseUDPTable(netTable(pUdpTable, 23, 1), net.IPv6len, m)
 	return m
 }
 
-func tcpTable(family int) []byte {
+func netTable(call *syscall.LazyProc, family, class int) []byte {
 	size := uint32(64 * 1024)
 	for i := 0; i < 5; i++ {
 		b := make([]byte, size)
-		r, _, _ := pTcpTable.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), 5, 0)
+		r, _, _ := call.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(class), 0)
 		if r == 0 {
 			return b
 		}

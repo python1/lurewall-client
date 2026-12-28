@@ -548,13 +548,13 @@ func (a *App) connections(in *Incident, pid int, who string, list []string) {
 		if in.AI && pid == in.Actor.PID {
 			in.baseline[r] = true
 			if in.listed++; in.listed <= 20 {
-				in.step("info", "%s itself connected to %s. For information only: agents talk to their own service.", who, r)
+				in.step("info", "%s itself %s. For information only: agents talk to their own service.", who, wentOut(r))
 			} else if in.listed == 21 {
 				in.step("info", "It made more connections of its own, which are not listed.")
 			}
 			continue
 		}
-		a.signal(in, "new_connection", fmt.Sprintf("%s then connected out to %s", who, r))
+		a.signal(in, "new_connection", who+" then "+wentOut(r))
 		return
 	}
 }
