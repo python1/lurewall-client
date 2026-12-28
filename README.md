@@ -9,6 +9,14 @@ It **only alerts**. It never stops, blocks or deletes anything by itself.
 This is a beta. It was tested on fresh virtual machines, not yet on many real
 computers. Created by Paul Charydczak. License: AGPL-3.0-only.
 
+## Download
+
+- **Mac:** [Lurewall-Client-0.1.0-beta.dmg](https://github.com/python1/lurewall-client/releases/download/v0.1.0-beta/Lurewall-Client-0.1.0-beta.dmg)
+- **Windows:** [Lurewall-Client-0.1.0-beta-setup.exe](https://github.com/python1/lurewall-client/releases/download/v0.1.0-beta/Lurewall-Client-0.1.0-beta-setup.exe)
+- **Checksums:** [SHA256SUMS.txt](https://github.com/python1/lurewall-client/releases/download/v0.1.0-beta/SHA256SUMS.txt)
+
+More about this version is on the [release page](https://github.com/python1/lurewall-client/releases/tag/v0.1.0-beta).
+
 ## Install on a Mac
 
 Needs macOS 12 or later, on Apple silicon or Intel.
