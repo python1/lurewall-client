@@ -89,7 +89,9 @@ jobs:
         env:
           LWC_DISPOSABLE: "yes"
           TESTS: ${{ inputs.only || matrix.tests }}
-        run: go test -count=10 -timeout 16m -tags live -v -run "$TESTS" ./e2e
+        run: |
+          go test -count=10 -v -run "$TESTS" .
+          go test -count=10 -timeout 16m -tags live -v -run "$TESTS" ./e2e
   # The finished packages, installed and removed on machines nobody used before.
   mac-app:
     if: ${{ !inputs.gaps && inputs.systems != 'windows-latest' }}

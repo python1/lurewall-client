@@ -62,26 +62,15 @@ func ignoreGone(err error) error {
 	return err
 }
 
-// remotes lists the outside addresses each process is connected to.
+// remotes lists each process's ways out: outside addresses it is connected to,
+// and UDP ports it can send from.
 func remotes(pids []int) map[int][]string {
 	s := make([]string, len(pids))
 	for i, p := range pids {
 		s[i] = strconv.Itoa(p)
 	}
-	out, _ := exec.Command(tool("lsof"), "-w", "-n", "-P", "-a", "-iTCP", "-p", strings.Join(s, ","), "-Fpn").Output()
-	m, pid := map[int][]string{}, 0
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(l, "p") {
-			pid, _ = strconv.Atoi(l[1:])
-		} else if strings.HasPrefix(l, "n") {
-			if _, to, ok := strings.Cut(l[1:], "->"); ok {
-				if f := strings.Fields(to); len(f) > 0 && outside(f[0]) {
-					m[pid] = append(m[pid], f[0])
-				}
-			}
-		}
-	}
-	return m
+	out, _ := exec.Command(tool("lsof"), "-w", "-n", "-P", "-a", "-iTCP", "-iUDP", "-p", strings.Join(s, ","), "-FpPn").Output()
+	return parseLsof(string(out))
 }
 
 // The reader is held while we look, so what is open now is the baseline.

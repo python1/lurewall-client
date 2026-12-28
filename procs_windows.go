@@ -9,6 +9,7 @@ import (
 	"net"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -22,6 +23,12 @@ var (
 	pSuspend   = ntdll.NewProc("NtSuspendProcess")
 	pResume    = ntdll.NewProc("NtResumeProcess")
 	pTcpTable  = iphlpapi.NewProc("GetExtendedTcpTable")
+	pUdpTable  = iphlpapi.NewProc("GetExtendedUdpTable")
+	pUdp4Peers = iphlpapi.NewProc("InternalGetUdpTable2")
+	pUdp6Peers = iphlpapi.NewProc("InternalGetUdp6Table2")
+	pHeap      = kernel32.NewProc("GetProcessHeap")
+	pHeapSize  = kernel32.NewProc("HeapSize")
+	pHeapFree  = kernel32.NewProc("HeapFree")
 )
 
 const (
@@ -170,7 +177,7 @@ func allRemotes() map[int][]string {
 	for _, t := range []struct{ family, row, addr, port, pid, state, alen int }{
 		{2, 24, 12, 16, 20, 0, 4},      // MIB_TCPROW_OWNER_PID
 		{23, 56, 24, 44, 52, 48, 16}} { // MIB_TCP6ROW_OWNER_PID
-		b := tcpTable(t.family)
+		b := netTable(pTcpTable, t.family, 5) // TCP_TABLE_OWNER_PID_ALL
 		if len(b) < 4 {
 			continue
 		}
@@ -188,14 +195,51 @@ func allRemotes() map[int][]string {
 			}
 		}
 	}
+	four, ok4 := udpPeers(pUdp4Peers)
+	six, ok6 := udpPeers(pUdp6Peers)
+	if ok4 && ok6 {
+		peersKnown.Store(true)
+	}
+	if peersKnown.Load() {
+		parseUDPTable2(four, net.IPv4len, m)
+		parseUDPTable2(six, net.IPv6len, m)
+	} else {
+		parseUDPTable(netTable(pUdpTable, 2, 1), net.IPv4len, m) // UDP_TABLE_OWNER_PID
+		parseUDPTable(netTable(pUdpTable, 23, 1), net.IPv6len, m)
+	}
 	return m
 }
 
-func tcpTable(family int) []byte {
+// peersKnown: this Windows can say what a UDP port is connected to. From then on
+// the older table is never used, not even when one look fails: it shows a port
+// connected inside this computer like any other, which would look like a new one.
+var peersKnown atomic.Bool
+
+// udpPeers asks for the table that also has the other ends. Microsoft does not
+// document the function, only the table (udpmib.h), so it may be missing.
+func udpPeers(call *syscall.LazyProc) ([]byte, bool) {
+	if call.Find() != nil {
+		return nil, false
+	}
+	heap, _, _ := pHeap.Call()
+	var table unsafe.Pointer
+	r, _, _ := call.Call(uintptr(unsafe.Pointer(&table)), heap, 0)
+	if table == nil {
+		return nil, false
+	}
+	defer pHeapFree.Call(heap, 0, uintptr(table))
+	size, _, _ := pHeapSize.Call(heap, 0, uintptr(table))
+	if r != 0 || size == ^uintptr(0) {
+		return nil, false
+	}
+	return append([]byte(nil), unsafe.Slice((*byte)(table), size)...), true
+}
+
+func netTable(call *syscall.LazyProc, family, class int) []byte {
 	size := uint32(64 * 1024)
 	for i := 0; i < 5; i++ {
 		b := make([]byte, size)
-		r, _, _ := pTcpTable.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), 5, 0)
+		r, _, _ := call.Call(uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(class), 0)
 		if r == 0 {
 			return b
 		}

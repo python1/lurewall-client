@@ -264,7 +264,7 @@ func TestFixAgentConnectionsAreListed(t *testing.T) {
 	p := r.run("codex", "read="+r.a, "sleep=800", "connect="+l)
 	r.wait("the connection to be listed", func() bool {
 		i := r.find("Codex")
-		return i != nil && strings.Contains(steps(i), "info: Codex itself connected to "+l)
+		return i != nil && strings.Contains(steps(i), "info: Codex itself connected out to "+l)
 	})
 	if i := r.find("Codex"); i == nil || i.Status != "watching" || len(i.Signals) != 0 || !r.beating(p.beat) {
 		t.Errorf("information was treated as evidence: %+v", i)

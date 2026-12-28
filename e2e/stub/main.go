@@ -2,7 +2,7 @@
 
 // stub is a harmless stand-in for programs in the live tests. It is copied
 // under different names, writes a heartbeat so a freeze is visible from
-// outside, and runs small steps: read, shread, again, connect, brief, peek, folder, skim, sneak, slow, spawn, sleep.
+// outside, and runs small steps: read, shread, again, connect, udp, udpany, brief, peek, folder, skim, sneak, slow, spawn, sleep.
 package main
 
 import (
@@ -68,6 +68,26 @@ func main() {
 			n, _ := strconv.Atoi(times)
 			for i := 0; i < n; i++ {
 				_, _ = os.ReadFile(p)
+			}
+		case "udp", "udpany": // udp=address|ms: fix the other end, or only send to it
+			to, ms, _ := strings.Cut(arg, "|")
+			n, _ := strconv.Atoi(ms)
+			var c net.Conn
+			var err error
+			if do == "udp" {
+				if c, err = net.Dial("udp", to); err == nil {
+					_, _ = c.Write([]byte("x"))
+				}
+			} else if a, e := net.ResolveUDPAddr("udp", to); e == nil {
+				var u *net.UDPConn
+				if u, err = net.ListenUDP("udp", &net.UDPAddr{IP: map[bool]net.IP{true: net.IPv4(127, 0, 0, 1)}[a.IP.IsLoopback()]}); err == nil {
+					_, _ = u.WriteTo([]byte("x"), a)
+					c = u
+				}
+			}
+			if err == nil && c != nil {
+				time.Sleep(time.Duration(n) * time.Millisecond)
+				defer c.Close()
 			}
 		case "brief": // brief=address|ms: connect, wait, hang up
 			to, ms, _ := strings.Cut(arg, "|")

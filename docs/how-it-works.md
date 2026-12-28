@@ -131,6 +131,18 @@ reported. The full list is in `procs.go`.
 - New connections are watched for one hour after a decoy read, and the incident
   says when that ends. A connection shorter than about a tenth of a second can be
   missed.
+- UDP counts too. If the program fixed the other end, the alert names it. If it did
+  not, the system only shows that the program opened a UDP
+  port, so the alert says that and no more. Ports used to find devices nearby do not
+  count, so a thief that sends from one of those without fixing the other end is not
+  noticed. A program that sends one packet and closes the port at once can be missed.
+- Connections inside your own computer do not count, because local AI tools and
+  development servers make them all day. A thief that hands what it read to another
+  program on your computer, which then sends it out, is not seen doing so.
+- To see the other end, Windows is asked in a way Microsoft does not document. If a
+  version of Windows does not offer it, every UDP port counts without saying where
+  to, even one that only talks inside your computer.
+- Name lookups that the system makes for a program are not seen.
 - An AI agent's own connections are listed for information and never count
   against it. An agent sending secrets out by itself looks the same.
 - On Windows, a connection opened in the last tenth of a second before the read

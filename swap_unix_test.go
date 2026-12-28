@@ -49,13 +49,18 @@ func TestSwapLeavesNoGap(t *testing.T) {
 	}()
 	for i := 0; i < 500; i++ {
 		swap.Store(int64(i))
-		fd, err := syscall.Open(d.Path, syscall.O_RDWR|syscall.O_NONBLOCK, 0)
+		// A program started at this moment, such as an earlier test's notification,
+		// would inherit the open pipe and really be a reader. So none may start.
+		syscall.ForkLock.RLock()
+		fd, err := syscall.Open(d.Path, syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 		if err != nil {
+			syscall.ForkLock.RUnlock()
 			t.Fatal(err)
 		}
 		id, _ := identify(d.Path)
 		aside, problem := d.takeAside()
 		syscall.Close(fd)
+		syscall.ForkLock.RUnlock()
 		if aside == "" || problem != "" {
 			t.Fatalf("swap %d: %q %q", i, aside, problem)
 		}
